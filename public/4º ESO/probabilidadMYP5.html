@@ -403,6 +403,7 @@ button[aria-pressed]:hover:not(:disabled){filter:none}
 .research-case-flow{display:grid;gap:14px;min-width:0}.research-case-flow>section{min-width:0}.research-case-flow>section>h3{margin:10px 0 6px;color:var(--purple-dark)}
 .research-bench-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}.research-bench-head .seg-group{flex:none}.research-bench-add{border-top:1px solid var(--line);margin-top:14px;padding-top:10px}.research-bench-add p{margin:0 0 8px;font-size:.9rem}.research-case-state p{margin:8px 0 0}.research-case-requirements{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:6px}.research-case-requirements span{font-weight:700}.research-case-flow .subpanel{min-width:0}.research-case-flow .row{align-items:flex-start}.research-case-flow .table-wrap{max-width:100%}
 @media(max-width:650px){.research-bench-head .seg-group{width:100%}.research-bench-head .seg-group button{flex:1}.research-case-flow .subpanel{padding:12px}}
+.research-min-label{display:block;color:var(--purple-dark);font-weight:750;font-size:.78rem;line-height:1.3;margin-top:3px}
 </style>
 </head>
 <body>
@@ -954,7 +955,7 @@ function significantProgress(){
  return protectedSave||!!(state.publicId||state.lastWork||Object.keys(state.taller.drafts||{}).length||Object.values(state.learning).some(l=>l.groups&&Object.values(l.groups).some(g=>g.answered||g.misses||g.rounds||g.first||g.second||g.cells?.length))||state.taller.solved||state.taller.errorQueue.length||Object.keys(state.traceKeys).length||
  Object.values(state.sellos).some(v=>v!=='pending')||Object.values(state.huellas).some(Boolean)||
  Object.values(state.explore).some(e=>e.predA||e.predB||e.predChoice||e.predLocked||e.causalText||Object.values(e.table||{}).some(Boolean)||Object.values(e.counts||{}).some(Boolean)||Object.values(e.q||{}).some(Boolean)||Object.keys(e.predsByBag||{}).length)||
- Object.values(state.investigations).some(i=>i.predA||i.cases.length||i.ruleExpr||i.justOrig)||Object.values(state.taller.current?.user||{}).some(Boolean));
+ Object.entries(state.investigations).some(([id,i])=>i.predA||researchCaseStarted(id,i)||i.ruleExpr||i.justOrig)||Object.values(state.taller.current?.user||{}).some(Boolean));
 }
 function probeNotebook(candidate){
  const previous=state;staging=true;
@@ -2325,6 +2326,17 @@ const INV_META = [
   }
 ];
 
+function researchCaseStarted(id,inv){
+  const min=INV_META.find(m=>m.id===id).minN;
+  return inv.cases.some(c=>c.N!==min||c.checked||String(c.userP??'').trim());
+}
+function ensureResearchMinimum(meta,inv){
+  if(inv.cases.some(c=>c.N===meta.minN))return;
+  // Old notebooks could use the minimum as a new verification case. Preserve that
+  // valid calculation until the learner deliberately adds it to the case table.
+  if(inv.verifyChecked?.ok&&Number(inv.verifyN)===meta.minN)return;
+  inv.cases.unshift({N:meta.minN,userP:'',checked:false,ok:false});
+}
 function getInvState(id) {
   if (!state.investigations[id]) {
     const meta = INV_META.find((m) => m.id === id) || INV_META[1];
@@ -2334,11 +2346,11 @@ function getInvState(id) {
       predLocked: false,
       repTool: 'tree',      // 'tree' | 'sim'
       predA: '', predB: '', predRevised: false, predRevision: '',
-      workbenchN: meta.id === 'inv3' ? 6 : 4,
+      workbenchN: meta.minN,
       treeDraft: { p1Num: '', p1Den: '', p2SameNum: '', p2SameDen: '', treeOk: false },
       simSeries: {},        // keyed by N -> { n, hits, last }
-      cases: [],            // [{ N, pairsDesc, userP, validN, checked, ok }]
-      newCaseInput: String(meta.id === 'inv3' ? 6 : 4),
+      cases: [{N:meta.minN,userP:'',checked:false,ok:false}], // fixed minimum; other sizes chosen by the learner
+      newCaseInput: '',
       patternText: '',
       ruleExpr: '',
       ruleHistory: [],      // tracks failed conjectures so fixing grants hueCon
@@ -2356,12 +2368,13 @@ function getInvState(id) {
     };
   }
   const inv = state.investigations[id];
-  if (!Number.isInteger(inv.stage) || inv.stage < 1 || inv.stage > 5) inv.stage = inv.justSaved ? 5 : inv.ruleChecked?.ok ? 4 : inv.cases?.length ? 2 : inv.predLocked ? 2 : 1;
+  if (!Number.isInteger(inv.stage) || inv.stage < 1 || inv.stage > 5) inv.stage = inv.justSaved ? 5 : inv.ruleChecked?.ok ? 4 : researchCaseStarted(id,inv) ? 2 : inv.predLocked ? 2 : 1;
   if (!inv.manualReviews || typeof inv.manualReviews !== 'object') inv.manualReviews = {};
   if (inv.predLocked === undefined) {
     // Existing notebooks may have predictions and experimental evidence created before the lock.
     inv.predLocked = Object.values(inv.simSeries || {}).some((series) => series.n > 0);
   }
+  ensureResearchMinimum(INV_META.find(m=>m.id===id),inv);
   return inv;
 }
 
@@ -2446,7 +2459,7 @@ function researchBenchContent(meta,inv,verify){
   const colours=['🔴','🔵','🟢'];
   const results=`<div class="table-wrap"><table><thead><tr><th>N</th><th>${bi('Ensayos','Trials')}</th><th>${bi('Éxitos','Hits')}</th><th>${bi('Frecuencia observada','Observed frequency')}</th></tr></thead><tbody><tr><td>${n}</td><td>${series?.n||0}</td><td>${series?.hits||0}</td><td>${series?.n?fmt(series.hits/series.n,3):'—'}</td></tr></tbody></table></div>`;
   const simulator=()=>`<p>${meta.id==='inv1'?bi('Cuenta como éxito obtener colores distintos.','A hit means drawing different colours.'):bi('Cuenta como éxito obtener el mismo color dos veces.','A hit means drawing matching colours.')}</p><div class="row">${[1,10,100,1000].map(x=>`<button data-inv-sim="${x}" ${inv.predLocked?'':'disabled'}>×${x}</button>`).join('')}</div>${inv.predLocked?'':'<p>'+bi('Guarda tu predicción en la primera parte para simular.','Save your prediction in part one to simulate.')+'</p>'}${last?`<p>${bi('Último ensayo','Last trial')} · ${colours[last.c1]} → ${colours[last.c2]}</p>`:''}${results}<p>${bi('Usa la frecuencia para comparar. La tabla y el caso nuevo piden un cálculo teórico.','Use frequency for comparison. The table and the new case ask for a theoretical calculation.')}</p>`;
-  return `<div class="research-bench-head"><strong>${bag}</strong><div class="seg-group" role="group" aria-label="${bi('Herramienta de cálculo','Calculation tool')}">${tabs}</div></div><div class="subpanel">${tool==='tree'?investigationTreeEditor(meta.id,n,tree)+`<button data-check-inv-tree="${meta.id}">${bi('Comprobar ramas','Check branches')}</button>`+researchPaths(meta,n,tree):simulator()}</div>${verify?'':`<div class="research-bench-add"><p>${bi('Lleva el valor de N a la tabla. Tendrás que escribir allí la probabilidad exacta y validarla.','Send N to the table. Enter and validate the exact probability there.')}</p><button class="btn-ghost" data-add-active-case="${meta.id}">${bi('Añadir esta bolsa a mi tabla','Add this bag to my table')} (N=${n})</button></div>`}`;
+  return `<div class="research-bench-head"><strong>${bag}</strong><div class="seg-group" role="group" aria-label="${bi('Herramienta de cálculo','Calculation tool')}">${tabs}</div></div><div class="subpanel">${tool==='tree'?investigationTreeEditor(meta.id,n,tree)+`<button data-check-inv-tree="${meta.id}">${bi('Comprobar ramas','Check branches')}</button>`+researchPaths(meta,n,tree):simulator()}</div>${verify?'':`<div class="research-bench-add"><p>${inv.cases.some(c=>c.N===n)?bi('Esta bolsa ya está en la tabla. Escribe y valida allí su probabilidad exacta.','This bag is already in the table. Enter and validate its exact probability there.'):bi('Lleva el valor de N a la tabla. Tendrás que escribir allí la probabilidad exacta y validarla.','Send N to the table. Enter and validate the exact probability there.')}</p><button class="btn-ghost" data-add-active-case="${meta.id}">${inv.cases.some(c=>c.N===n)?bi('Ir a esta bolsa en mi tabla','Go to this bag in my table'):bi('Añadir esta bolsa a mi tabla','Add this bag to my table')} (N=${n})</button></div>`}`;
 }
 function researchWorkbench(meta,inv,verify=false){
   return `<div class="subpanel" data-research-bench="${verify?'verify':'cases'}">${verify?'':`<label for="wbNInp"><strong>${bi('Bolsa de las herramientas · total N','Bag for the tools · total N')}</strong></label><input class="field-input" id="wbNInp" type="number" min="${meta.minN}" max="${meta.maxN}" step="${meta.step}" data-inv-wbn="${meta.id}" value="${escapeText(inv.workbenchInput??inv.workbenchN)}">`}<div data-bench-content>${researchBenchContent(meta,inv,verify)}</div></div>`;
@@ -2526,20 +2539,20 @@ function renderInvestiga() {
     () => `<div class="subpanel">
           <h3 style="margin:0 0 6px">${bi('Tu tabla de casos','Your case table')}</h3><p>${bi('Escribe la probabilidad exacta de cada bolsa y comprueba tus respuestas. No basta con comprobar las ramas del árbol o simular.','Enter the exact probability for each bag and check your answers. Checking tree branches or simulating alone is not enough.')}</p>
           <div class="row" style="margin-top:8px">
-            <label>${bi('Añadir directamente a la tabla (sin usar las herramientas): N','Add directly to the table (without using the tools): N')}</label><input type="number" min="${curMeta.minN}" max="${curMeta.maxN}" step="${curMeta.step}" class="field-input" style="max-width:110px" value="${escapeText(inv.newCaseInput)}" data-inv-field="newCaseInput" aria-label="${bi('Valor N a añadir','Value of N to add')}">
+            <label>${bi('Elige otro tamaño de bolsa (sin usar las herramientas): N','Choose another bag size (without using the tools): N')}</label><input type="number" min="${curMeta.minN}" max="${curMeta.maxN}" step="${curMeta.step}" class="field-input" style="max-width:110px" value="${escapeText(inv.newCaseInput)}" placeholder="${curMeta.minN+curMeta.step}" data-inv-field="newCaseInput" aria-label="${bi('Valor N a añadir','Value of N to add')}">
             <button type="button" class="btn-ghost" data-inv-addcase="${curMeta.id}">${l === 'es' ? '+ Añadir caso N' : '+ Add case N'}</button>
           </div>
-          <p class="meta-line">${formatNote()}</p><p class="meta-line">${bi('El N mínimo muestra qué ocurre con una sola ficha por color. Prueba además dos bolsas mayores. Valores posibles: ','The smallest N shows what happens with one token per colour. Try at least two larger bags as well. Possible sizes: ')}${[1,2,3,4].map(x=>x*curMeta.step).join(', ')}…</p><p data-case-message role="status">${escapeText(inv.caseNotice==='duplicate'?bi('Ya has añadido esa bolsa.','That bag is already in your table.'):inv.caseNotice==='range'?bi(`Elige un múltiplo de ${curMeta.step} entre ${curMeta.minN} y ${curMeta.maxN}.`,`Choose a multiple of ${curMeta.step} between ${curMeta.minN} and ${curMeta.maxN}.`):'')}</p><div data-research-case-progress role="status">${researchCaseProgress(curMeta.id,inv)}</div>${inv.cases.length === 0 ? `<p class="meta-line" style="margin-top:8px">${l === 'es' ? 'Aún no hay casos añadidos. Elige valores que se puedan repartir por igual entre los colores.' : 'No cases added yet. Pick values like N=2 or 3, 4, 6, 8, 10...'}</p>` : `
+          <p class="meta-line">${formatNote()}</p><p class="meta-line">${bi('La bolsa mínima es obligatoria: muestra qué ocurre con una sola ficha por color. Elige al menos dos tamaños mayores distintos. Valores posibles: ','The smallest bag is required: it shows what happens with one token per colour. Choose at least two different larger sizes. Possible sizes: ')}${[1,2,3,4].map(x=>x*curMeta.step).join(', ')}…</p><p data-case-message role="status">${escapeText(inv.caseNotice==='duplicate'?bi('Ya has añadido esa bolsa.','That bag is already in your table.'):inv.caseNotice==='range'?bi(`Elige un múltiplo de ${curMeta.step} entre ${curMeta.minN} y ${curMeta.maxN}.`,`Choose a multiple of ${curMeta.step} between ${curMeta.minN} and ${curMeta.maxN}.`):'')}</p>${!inv.cases.some(c=>c.N===curMeta.minN)?`<div class="callout info"><p>${bi(`Ya utilizaste N = ${curMeta.minN} como caso nuevo en una versión anterior. Tu comprobación sigue guardada. Para completar la tabla, añade ahora esa bolsa; después elige otro N para el caso nuevo.`,`You used N = ${curMeta.minN} as a new case in an earlier version. Your check is preserved. To complete the table, add that bag now; then choose another N for the new case.`)}</p><button class="btn-ghost" data-add-required-case="${curMeta.id}">${bi('Añadir bolsa obligatoria','Add required bag')} (N = ${curMeta.minN})</button></div>`:''}<div data-research-case-progress role="status">${researchCaseProgress(curMeta.id,inv)}</div>${inv.cases.length === 0 ? `<p class="meta-line" style="margin-top:8px">${l === 'es' ? 'Aún no hay casos añadidos. Elige valores que se puedan repartir por igual entre los colores.' : 'No cases added yet. Pick values like N=2 or 3, 4, 6, 8, 10...'}</p>` : `
             <div class="table-wrap">
               <table>
                 <thead><tr><th>N</th><th>${l === 'es' ? 'Probabilidad exacta P(N)' : 'Exact P(N)'}</th><th>${l === 'es' ? 'Estado' : 'Status'}</th><th></th></tr></thead>
                 <tbody>
                   ${inv.cases.map((c, idx) => `
                     <tr>
-                      <td><strong>${escapeText(c.N)}</strong></td>
+                      <td><strong>${escapeText(c.N)}</strong>${c.N===curMeta.minN?`<small class="research-min-label">${bi('Obligatoria','Required')}</small>`:''}</td>
                       ${renderCheckedCell(c.checked?c.ok:undefined, `<input class="cell-input" value="${escapeText(c.userP)}" data-inv-casep="${idx}" placeholder="${bi('p. ej. 1/3','e.g. 1/3')}" aria-label="${bi('Probabilidad para','Probability for')} N = ${c.N}" ${cellInvalidAttr(c.checked?c.ok:undefined)}>`)}
                       <td data-inv-case-status="${idx}" class="case-feedback" role="status">${c.checked ? (c.ok ? '✓' : '✗ '+escapeText(caseHint(curMeta.id,c))+researchCaseSupport(curMeta.id,c,idx)) : '—'}</td>
-                      <td><button type="button" class="btn-ghost" style="min-height:32px;padding:4px 8px" data-inv-delcase="${idx}" aria-label="${bi('Eliminar caso','Remove case')} N = ${c.N}">✕</button></td>
+                      <td>${c.N===curMeta.minN?'<span aria-hidden="true">—</span>':`<button type="button" class="btn-ghost" style="min-height:32px;padding:4px 8px" data-inv-delcase="${idx}" aria-label="${bi('Eliminar caso','Remove case')} N = ${c.N}">✕</button>`}</td>
                     </tr>`).join('')}
                 </tbody>
               </table>
@@ -3382,7 +3395,7 @@ function notebookExplore(id,e){
  return `<section class="notebook-section"><h3>${escapeText(EXP_NAMES[id][L()==='es'?0:1])}</h3>${contents}</section>`;
 }
 function notebookInvestigation(meta,inv){
- if(!inv||!['predA','predB','ruleExpr','patternText','verifyN','justOrig','justRevised','justPartnerB'].some(k=>inv[k]?.trim())&&!inv.cases.length&&!Object.keys(inv.simSeries||{}).length)return '';
+ if(!inv||!['predA','predB','ruleExpr','patternText','verifyN','justOrig','justRevised','justPartnerB'].some(k=>inv[k]?.trim())&&!researchCaseStarted(meta.id,inv)&&!Object.keys(inv.simSeries||{}).length)return '';
  const id=meta.id,aidLabels={example:bi('Ejemplo independiente','Independent example'),formulation:bi('Guía algebraica','Algebra guide'),tree:bi('Pistas de caminos','Path hints'),hint1:bi('Pista conceptual','Conceptual hint'),hint2:bi('Pista de espacio muestral','Sample-space hint'),complement:bi('Vía complementaria','Complement method')};
  const aids=Object.entries(aidLabels).filter(([k])=>inv.helpsUsed?.[k]).map(([,label])=>label);
  return `<section class="notebook-section"><h3>${escapeText(meta[L()].title)}</h3>
@@ -3709,11 +3722,15 @@ app.addEventListener('click', (e) => {
     }
     save(); render(); return;
   }
-  if (t.dataset.invAddcase||t.dataset.addActiveCase) {
-    const id = t.dataset.invAddcase||t.dataset.addActiveCase;
+  if (t.dataset.invAddcase||t.dataset.addActiveCase||t.dataset.addRequiredCase) {
+    const id = t.dataset.invAddcase||t.dataset.addActiveCase||t.dataset.addRequiredCase;
     const meta = INV_META.find((m) => m.id === id);
     const inv = getInvState(id);
-    const nVal = Number(t.dataset.addActiveCase?inv.workbenchInput??inv.workbenchN:inv.newCaseInput);
+    const nVal = t.dataset.addRequiredCase?meta.minN:Number(t.dataset.addActiveCase?inv.workbenchInput??inv.workbenchN:inv.newCaseInput);
+    if(t.dataset.addActiveCase&&inv.cases.some(c=>c.N===nVal)){
+      const input=app.querySelector(`[data-inv-casep="${inv.cases.findIndex(c=>c.N===nVal)}"]`);
+      if(input){input.focus({preventScroll:true});input.scrollIntoView({block:'center',behavior:'instant'});}return;
+    }
     if (meta.validN(nVal) && nVal<=meta.maxN && !inv.cases.some((c) => Number(c.N) === nVal)) { inv.caseNotice='';delete inv.caseMessage;
       if(Number(inv.verifyN)===nVal)inv.verifyChecked=null;
       inv.cases.push({ N: nVal, userP: '', checked: false, ok: false });
@@ -3724,7 +3741,9 @@ app.addEventListener('click', (e) => {
     return;
   }
   if (t.dataset.invDelcase != null) {
-    getInvState(state.activeInv).cases.splice(Number(t.dataset.invDelcase), 1);
+    const inv=getInvState(state.activeInv),idx=Number(t.dataset.invDelcase),meta=INV_META.find(m=>m.id===state.activeInv);
+    if(!inv.cases[idx]||inv.cases[idx].N===meta.minN)return;
+    inv.cases.splice(idx,1);
     save(); render(); return;
   }
   if (t.dataset.checkCases) { checkInvCases(t.dataset.checkCases); return; }
@@ -4195,13 +4214,13 @@ if(t.topic!==topic&&t.returnDraft)leaveReview();t.drafts||={};if(t.current&&t.to
 function invChecks(id,inv){if(!inv)return [false,false,false,false,false];return [Boolean(inv.predLocked),hasCaseSet(id,inv),Boolean(inv.ruleChecked?.ok&&inv.patternText.trim().length>=25),Boolean(inv.verifyChecked?.ok),Boolean(inv.justSaved&&(inv.justRevised||inv.justOrig||'').trim().length>=LENGTHY_JUSTIFICATION)];}
 function researchStageStatus(id,inv,i){
   if(invChecks(id,inv)[i])return bi('Completada','Completed');
-  const started=[inv.predA?.trim()||inv.predB?.trim(),inv.cases.length||inv.treeDraft?.checked||Object.values(inv.treeByN||{}).some(t=>t.checked)||Object.values(inv.simSeries||{}).some(s=>s.n),inv.patternText?.trim()||inv.ruleExpr?.trim(),inv.verifyN||inv.verifyByRule||inv.verifyByCalc,inv.justOrig?.trim()||inv.justRevised?.trim()][i];
+  const started=[inv.predA?.trim()||inv.predB?.trim(),researchCaseStarted(id,inv)||inv.treeDraft?.checked||Object.values(inv.treeByN||{}).some(t=>t.checked)||Object.values(inv.simSeries||{}).some(s=>s.n),inv.patternText?.trim()||inv.ruleExpr?.trim(),inv.verifyN||inv.verifyByRule||inv.verifyByCalc,inv.justOrig?.trim()||inv.justRevised?.trim()][i];
   return started?bi('En curso','In progress'):bi('Por explorar','To explore');
 }
 function researchCaseProgress(id,inv){
   const min=INV_META.find(m=>m.id===id).minN, count=inv.cases.filter(c=>c.checked&&c.ok).length, hasMin=inv.cases.some(c=>c.checked&&c.ok&&c.N===min),done=hasCaseSet(id,inv);
   const missing=[];
-  if(!hasMin)missing.push(bi(`Incluye y comprueba la bolsa mínima (N = ${min}).`,`Include and check the smallest bag (N = ${min}).`));
+  if(!hasMin)missing.push(bi(`Comprueba la bolsa mínima (N = ${min}).`,`Check the smallest bag (N = ${min}).`));
   const larger=inv.cases.filter(c=>c.checked&&c.ok&&c.N>min).length;
   if(larger<2)missing.push(bi(`Comprueba ${2-larger} ${larger===1?'bolsa mayor más':'bolsas mayores'}.`,`Check ${2-larger} ${larger===1?'more larger bag':'larger bags'}.`));
   if(inv.cases.some(c=>!c.checked&&String(c.userP||'').trim()))missing.push(bi('Pulsa «Validar mis casos» para comprobar las respuestas nuevas.','Select “Validate my cases” to check new answers.'));
@@ -4390,7 +4409,7 @@ function recordWork(event){
  const el=event.target.closest('button,input,select,textarea');
  if(!el)return;
  const d=el.dataset,keys=Object.keys(d),nav=state.activeNav;
- const clicks=/^(check|caseCheck|caseHostDoor|saveReflection|lock|simModel|simInterpret|condSim|montyDoor|montyAct|montyBatch|urnSim|expTableCheck|invAddcase|addActiveCase|invDelcase|invSim|saveJust|approve|labAnswer|labNext|labSpecialCheck|labCell|coachCheck|coachNext|reasonAnswer|revPred|revisePred|algebraCheck|talHelp|labGuide|fieldGuide|invCaseGuide|invHelp|pathGuide|complement)/;
+ const clicks=/^(check|caseCheck|caseHostDoor|saveReflection|lock|simModel|simInterpret|condSim|montyDoor|montyAct|montyBatch|urnSim|expTableCheck|invAddcase|addActiveCase|addRequiredCase|invDelcase|invSim|saveJust|approve|labAnswer|labNext|labSpecialCheck|labCell|coachCheck|coachNext|reasonAnswer|revPred|revisePred|algebraCheck|talHelp|labGuide|fieldGuide|invCaseGuide|invHelp|pathGuide|complement)/;
  const fields=/^(caseField|expcond|expmonty|diag|urn(?!Cfg)|inv|talF|coachInput|causalText|labSelect|algebraField)/;
  if(!keys.some(k=>(event.type==='click'?clicks:fields).test(k)))return;
  if(state.pairMode&&event.type==='input')state.progress.shared=true;
