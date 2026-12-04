@@ -22,9 +22,15 @@ export default function useActionFeedback() {
     setLevelUpNotice(typeof data === "string" ? { message: data } : data);
   }, []);
 
-  const askConfirmation = useCallback((message) => {
+  const askConfirmation = useCallback((request) => {
+    const normalized =
+      typeof request === "string"
+        ? { message: request }
+        : request && typeof request === "object"
+        ? request
+        : { message: "" };
     return new Promise((resolve) => {
-      setConfirmation({ message, resolve });
+      setConfirmation({ ...normalized, resolve });
     });
   }, []);
 

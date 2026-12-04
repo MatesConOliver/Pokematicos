@@ -127,4 +127,35 @@ describe("studentHistoryService", () => {
       date: "2025-12-03T11:20:00.000Z",
     });
   });
+
+  test("preserves studentMessage on individual and group reward history entries", () => {
+    const student = {
+      id: "stu_1",
+      name: "Ana",
+      cards: [],
+      rewardsHistory: [
+        {
+          id: "rew_msg_1",
+          type: "individual",
+          title: "Seat Swap",
+          cost: 10,
+          date: "2026-11-15T14:00:00.000Z",
+          studentMessage: "Front row please",
+        },
+        {
+          id: "rew_msg_2",
+          type: "group",
+          title: "Class Song",
+          cost: 5,
+          date: "2026-11-14T10:00:00.000Z",
+          contributors: [{ name: "Ana", cost: 5 }],
+          studentMessage: "Classical playlist",
+        },
+      ],
+    };
+
+    const entries = buildStudentHistoryEntries({ student, allCards: [] });
+    expect(entries[0].studentMessage).toBe("Front row please");
+    expect(entries[1].studentMessage).toBe("Classical playlist");
+  });
 });

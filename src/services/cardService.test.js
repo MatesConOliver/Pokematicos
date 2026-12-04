@@ -228,4 +228,54 @@ describe("cardService locked image handling", () => {
     expect(updatedPayload.cards[2].pointsGranted).toBe(20);
     expect(updatedPayload.cards[2].autoFrom?.type).toBe("combo");
   });
+
+  it("persists, updates, and removes allowRedeemMessage and redeemMessagePrompt on reward cards", async () => {
+    await createCard({
+      db: {},
+      storage: {},
+      classId: "class-1",
+      title: "Homework Choice",
+      description: "Pick one option",
+      points: 15,
+      category: "rewards",
+      allowRedeemMessage: true,
+      redeemMessagePrompt: "  Which homework do you want to skip?  ",
+      alertFn: jest.fn(),
+    });
+
+    const created = addDoc.mock.calls[0][1];
+    expect(created.allowRedeemMessage).toBe(true);
+    expect(created.redeemMessagePrompt).toBe("Which homework do you want to skip?");
+
+    getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        title: "Homework Choice",
+        category: "rewards",
+        points: 15,
+        allowRedeemMessage: true,
+        redeemMessagePrompt: "Which homework do you want to skip?",
+      }),
+    });
+
+    await updateCard({
+      db: {},
+      storage: {},
+      classId: "class-1",
+      cardId: "card-rew",
+      updates: {
+        title: "Homework Choice",
+        description: "Pick one option",
+        points: 15,
+        category: "rewards",
+        allowRedeemMessage: false,
+        redeemMessagePrompt: "Should be cleared",
+      },
+      alertFn: jest.fn(),
+    });
+
+    const updated = updateDoc.mock.calls[0][1];
+    expect(updated.allowRedeemMessage).toBe(false);
+    expect(updated.redeemMessagePrompt).toBe("");
+  });
 });

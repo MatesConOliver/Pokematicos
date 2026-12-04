@@ -13,6 +13,7 @@ import { buildStudentHistoryEntries } from "../../services/studentHistoryService
 import YearDivider from "../common/YearDivider";
 
 export default function StudentHistoryModal({
+  mode = "reader",
   student,
   onClose,
   db,
@@ -21,6 +22,7 @@ export default function StudentHistoryModal({
   rewards = [],
   flagConfig,
 }) {
+  const isAdmin = mode === "admin";
   const [enrichedHistory, setEnrichedHistory] = useState(student?.rewardsHistory || []);
 
   useEffect(() => {
@@ -481,6 +483,27 @@ export default function StudentHistoryModal({
                           </div>
                         )}
                       </div>
+
+                      {!isExperience && !isEvolution && !isCombo && !isCode && isAdmin && typeof h.studentMessage === "string" && h.studentMessage.trim() && (
+                        <div
+                          style={{
+                            marginTop: 4,
+                            padding: "6px 9px",
+                            borderRadius: 8,
+                            background: "#fffbeb",
+                            border: "1px solid #fde68a",
+                            borderLeft: "3px solid #d97706",
+                            fontSize: 12,
+                            color: "#1e293b",
+                            lineHeight: 1.4,
+                            whiteSpace: "pre-wrap",
+                            wordBreak: "break-word",
+                          }}
+                        >
+                          <span style={{ fontWeight: 700, color: "#92400e" }}>Message: </span>
+                          {h.studentMessage.trim()}
+                        </div>
+                      )}
 
                       {!isExperience && !isEvolution && !isCombo && !isCode && isGroup && h.contributors && (
                         <div

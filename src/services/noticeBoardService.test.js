@@ -625,4 +625,64 @@ describe("noticeBoardService", () => {
     expect(resDisabled.items.find((i) => i.type === "rewardRedeemed" && i.studentName === "Elena").imageURL).toBe("https://img/pass_a.png");
     expect(resDisabled.items.find((i) => i.type === "codeCardRedeemed" && i.studentName === "Elena").imageURL).toBe("https://img/charizard_a.png");
   });
+
+  test("preserves optional studentMessage on individual and group rewardRedeemed items", () => {
+    const now = Date.parse("2026-11-13T18:00:00.000Z");
+    const groupDate = "2026-11-13T12:00:00.000Z";
+    const students = [
+      {
+        id: "s1",
+        name: "Ana",
+        rewardsHistory: [
+          {
+            id: "r1",
+            type: "individual",
+            title: "Seat Swap",
+            cost: 10,
+            date: "2026-11-13T15:00:00.000Z",
+            studentMessage: "  Window seat please  ",
+          },
+          {
+            id: "g1",
+            rewardId: "rew_song",
+            type: "group",
+            title: "Class Song",
+            cost: 5,
+            date: groupDate,
+            contributors: [
+              { name: "Ana", cost: 5 },
+              { name: "Luis", cost: 5 },
+            ],
+            studentMessage: "Play Beethoven",
+          },
+        ],
+      },
+      {
+        id: "s2",
+        name: "Luis",
+        rewardsHistory: [
+          {
+            id: "g2",
+            rewardId: "rew_song",
+            type: "group",
+            title: "Class Song",
+            cost: 5,
+            date: groupDate,
+            contributors: [
+              { name: "Ana", cost: 5 },
+              { name: "Luis", cost: 5 },
+            ],
+            studentMessage: "Play Beethoven",
+          },
+        ],
+      },
+    ];
+
+    const res = buildNoticeBoardData({ students, cards: [], streakConfigs: [], now });
+    const ind = res.todayItems.find((i) => i.redeemKind === "individual");
+    const grp = res.todayItems.find((i) => i.redeemKind === "group");
+
+    expect(ind.studentMessage).toBe("Window seat please");
+    expect(grp.studentMessage).toBe("Play Beethoven");
+  });
 });

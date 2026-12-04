@@ -38,6 +38,10 @@ export default function CardCreateForm({
   const [comboRepeatMode, setComboRepeatMode] = useState("per_period");
   const [comboRequirements, setComboRequirements] = useState([{ cardId: "", count: 1 }]);
 
+  // Optional redemption message box (rewards only)
+  const [allowRedeemMessage, setAllowRedeemMessage] = useState(false);
+  const [redeemMessagePrompt, setRedeemMessagePrompt] = useState("");
+
   useEffect(() => {
     setCategory(defaultCategory);
     if (defaultCategory === "extra") {
@@ -60,6 +64,10 @@ export default function CardCreateForm({
       setComboPeriod("week");
       setComboRepeatMode("per_period");
       setComboRequirements([{ cardId: "", count: 1 }]);
+    }
+    if (defaultCategory !== "rewards") {
+      setAllowRedeemMessage(false);
+      setRedeemMessagePrompt("");
     }
   }, [defaultCategory, lockedInputRef, lockedInputBRef]);
 
@@ -104,6 +112,7 @@ export default function CardCreateForm({
 
     const parsedMultBonus = parseFloat(multiplierBonus);
     const isExtra = category === "extra";
+    const isRewards = category === "rewards";
     const result = await onCreate({
       title,
       description,
@@ -118,6 +127,8 @@ export default function CardCreateForm({
       unlockedFile_B,
       evolution,
       combo,
+      allowRedeemMessage: isRewards && allowRedeemMessage,
+      redeemMessagePrompt: isRewards && allowRedeemMessage ? redeemMessagePrompt.trim() : "",
     });
     if (result === false) return;
     setTitle("");
@@ -133,6 +144,8 @@ export default function CardCreateForm({
     setComboPeriod("week");
     setComboRepeatMode("per_period");
     setComboRequirements([{ cardId: "", count: 1 }]);
+    setAllowRedeemMessage(false);
+    setRedeemMessagePrompt("");
     setLinkedStreakIds([]);
     setStreakPick("");
     setStreakLookup("");
@@ -202,6 +215,10 @@ export default function CardCreateForm({
               setStreakPick("");
               setStreakLookup("");
               setIsCombo(false);
+            }
+            if (next !== "rewards") {
+              setAllowRedeemMessage(false);
+              setRedeemMessagePrompt("");
             }
           }}
           style={{ padding: 8, borderRadius: 8, border: "1px solid #ddd" }}
@@ -604,6 +621,71 @@ export default function CardCreateForm({
 
               <div style={{ fontSize: 11, color: "#0f766e" }}>
                 💡 Awarded automatically (with student multiplier applied to points) when the requirements are met in the same natural period. Students cannot request combo cards manually.
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Optional redemption message configuration (rewards only) */}
+      {category === "rewards" && (
+        <div
+          style={{
+            border: "1px solid #fde68a",
+            borderRadius: 12,
+            padding: 12,
+            marginTop: 12,
+            background: allowRedeemMessage ? "#fffbeb" : "#f8fafc",
+            transition: "background 0.2s",
+          }}
+        >
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              cursor: "pointer",
+              fontWeight: 800,
+              fontSize: 14,
+              color: "#b45309",
+              minHeight: 28,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={allowRedeemMessage}
+              onChange={(e) => setAllowRedeemMessage(e.target.checked)}
+              style={{ width: 16, height: 16, accentColor: "#d97706" }}
+            />
+            💬 Allow optional message box on redemption
+          </label>
+
+          {allowRedeemMessage && (
+            <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
+              <label
+                htmlFor="create-redeem-message-prompt"
+                style={{ fontSize: 12, fontWeight: 700, color: "#374151" }}
+              >
+                Optional prompt for students:
+              </label>
+              <input
+                id="create-redeem-message-prompt"
+                type="text"
+                maxLength={200}
+                value={redeemMessagePrompt}
+                onChange={(e) => setRedeemMessagePrompt(e.target.value)}
+                placeholder="e.g. Write which seat, partner, or task you want to apply this to"
+                style={{
+                  width: "100%",
+                  padding: 8,
+                  borderRadius: 8,
+                  border: "1px solid #cbd5e1",
+                  background: "#ffffff",
+                  boxSizing: "border-box",
+                }}
+              />
+              <div style={{ fontSize: 11, color: "#92400e" }}>
+                Students (and admins) will see an optional text box when confirming redemption. Only admins can view the message in News and History.
               </div>
             </div>
           )}

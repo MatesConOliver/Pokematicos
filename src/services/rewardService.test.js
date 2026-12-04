@@ -86,4 +86,33 @@ describe("buildUnifiedRewards", () => {
       isLegacy: true,
     });
   });
+
+  test("propagates allowRedeemMessage and trimmed redeemMessagePrompt when enabled on a reward card", () => {
+    const cards = [
+      {
+        id: "c_msg",
+        title: "Song Request",
+        description: "Choose class song",
+        category: "rewards",
+        points: 12,
+        allowRedeemMessage: true,
+        redeemMessagePrompt: "  Which song and artist?  ",
+      },
+    ];
+
+    const result = buildUnifiedRewards(cards, []);
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toEqual({
+      id: "c_msg",
+      title: "Song Request",
+      description: "Choose class song",
+      cost: 12,
+      cardId: "c_msg",
+      legacyRewardId: null,
+      isCardReward: true,
+      allowRedeemMessage: true,
+      redeemMessagePrompt: "Which song and artist?",
+    });
+  });
 });

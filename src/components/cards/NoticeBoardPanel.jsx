@@ -421,9 +421,15 @@ function AdminMessageCard({
   );
 }
 
-function NoticeCard({ item }) {
+function NoticeCard({ item, isAdmin = false }) {
   const meta = getItemMeta(item);
   const showCardArt = item.type !== "streakMax" && Boolean(item.imageURL);
+  const adminRewardMessage =
+    isAdmin &&
+    item.type === "rewardRedeemed" &&
+    typeof item.studentMessage === "string"
+      ? item.studentMessage.trim()
+      : "";
 
   return (
     <div
@@ -515,6 +521,27 @@ function NoticeCard({ item }) {
             {meta.detail}
           </div>
         )}
+
+        {adminRewardMessage && (
+          <div
+            style={{
+              marginTop: 6,
+              padding: "6px 9px",
+              borderRadius: 8,
+              background: "#fffbeb",
+              border: "1px solid #fde68a",
+              borderLeft: "3px solid #d97706",
+              fontSize: 12,
+              color: "#1e293b",
+              lineHeight: 1.4,
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+            }}
+          >
+            <span style={{ fontWeight: 700, color: "#92400e" }}>Message: </span>
+            {adminRewardMessage}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -589,7 +616,7 @@ function NoticeGroup({
                 onValidationError={onValidationError}
               />
             ) : (
-              <NoticeCard item={item} />
+              <NoticeCard item={item} isAdmin={isAdmin} />
             )}
           </React.Fragment>
         );

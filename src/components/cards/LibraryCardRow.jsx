@@ -318,6 +318,12 @@ export default function LibraryCardRow({
             )}
           </div>
         )}
+
+        {mode === "admin" && (c.category || "points") === "rewards" && c.allowRedeemMessage && (
+          <div style={{ marginTop: 4, fontSize: 12, fontWeight: 600, color: "#b45309", wordBreak: "break-word" }}>
+            💬 Optional message enabled{c.redeemMessagePrompt ? `: "${c.redeemMessagePrompt}"` : ""}
+          </div>
+        )}
       </div>
 
       {mode === "admin" && (

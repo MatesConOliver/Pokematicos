@@ -15,6 +15,40 @@ import { round2 } from "../utils/helpers";
 import { isCardUnlockedForStudent } from "./cardEvolutionService";
 import { applyComboCardGrants } from "./cardComboService";
 
+export const MAX_REDEEM_MESSAGE_LENGTH = 300;
+
+export function normalizeRedeemMessage(message) {
+  if (typeof message !== "string") return "";
+  return message.trim().slice(0, MAX_REDEEM_MESSAGE_LENGTH);
+}
+
+function resolveRewardMessageConfig(reward, cards = []) {
+  const linkedCard =
+    reward?.cardId && Array.isArray(cards)
+      ? cards.find((c) => c?.id === reward.cardId)
+      : null;
+  const allowRedeemMessage = Boolean(
+    reward?.allowRedeemMessage || linkedCard?.allowRedeemMessage
+  );
+  const redeemMessagePrompt = allowRedeemMessage
+    ? String(reward?.redeemMessagePrompt || linkedCard?.redeemMessagePrompt || "").trim()
+    : "";
+  return { allowRedeemMessage, redeemMessagePrompt };
+}
+
+function parseConfirmationResponse(response) {
+  if (response && typeof response === "object") {
+    return {
+      confirmed: Boolean(response.confirmed),
+      message: normalizeRedeemMessage(response.message),
+    };
+  }
+  return {
+    confirmed: Boolean(response),
+    message: "",
+  };
+}
+
 export async function quickAddPoints({
   db,
   classId,
@@ -79,6 +113,7 @@ export async function redeemIndividual({
   students,
   cards,
   allowNegative = true,
+  redeemMessage = "",
   alertFn = typeof window !== "undefined" ? window.alert.bind(window) : null,
   confirmFn = typeof window !== "undefined" ? window.confirm.bind(window) : null,
 }) {
@@ -110,11 +145,30 @@ export async function redeemIndividual({
     return false;
   }
 
+  const { allowRedeemMessage, redeemMessagePrompt } = resolveRewardMessageConfig(r, cards);
   const confirmMsg =
     nextPoints < 0
       ? `Redeem "${r.title}" for ${cost} points? Balance will become ${nextPoints} pts.`
       : `Redeem "${r.title}" for ${cost} points?`;
-  if (confirmFn && !(await confirmFn(confirmMsg))) return;
+
+  let submittedMessage = normalizeRedeemMessage(redeemMessage);
+  if (confirmFn) {
+    const confirmPayload = allowRedeemMessage
+      ? {
+          title: `Redeem "${r.title}"`,
+          message: confirmMsg,
+          allowMessage: true,
+          messagePrompt: redeemMessagePrompt,
+          messageMaxLength: MAX_REDEEM_MESSAGE_LENGTH,
+          confirmTone: nextPoints < 0 ? "danger" : "primary",
+        }
+      : confirmMsg;
+    const parsed = parseConfirmationResponse(await confirmFn(confirmPayload));
+    if (!parsed.confirmed) return false;
+    if (allowRedeemMessage && parsed.message) {
+      submittedMessage = parsed.message;
+    }
+  }
 
   try {
     const studentRef = doc(db, `classes/${classId}/students/${studentId}`);
@@ -130,6 +184,7 @@ export async function redeemIndividual({
       date: now,
       type: "individual",
       ...(r.cardId ? { cardId: r.cardId } : {}),
+      ...(submittedMessage ? { studentMessage: submittedMessage } : {}),
     };
 
     let newCards = [...(s.cards || [])];
@@ -205,6 +260,7 @@ export async function redeemGroup({
   rewards,
   students,
   cards,
+  redeemMessage = "",
   alertFn = typeof window !== "undefined" ? window.alert.bind(window) : null,
   confirmFn = typeof window !== "undefined" ? window.confirm.bind(window) : null,
 }) {
@@ -242,7 +298,25 @@ export async function redeemGroup({
       ? `Redeem "${r.title}" for group? Negative balance after redeem: ${negativeAfter.join(", ")}.`
       : `Redeem "${r.title}" for group?`;
 
-  if (confirmFn && !(await confirmFn(groupConfirmMsg))) return;
+  const { allowRedeemMessage, redeemMessagePrompt } = resolveRewardMessageConfig(r, cards);
+  let submittedMessage = normalizeRedeemMessage(redeemMessage);
+  if (confirmFn) {
+    const confirmPayload = allowRedeemMessage
+      ? {
+          title: `Redeem "${r.title}" for group`,
+          message: groupConfirmMsg,
+          allowMessage: true,
+          messagePrompt: redeemMessagePrompt,
+          messageMaxLength: MAX_REDEEM_MESSAGE_LENGTH,
+          confirmTone: negativeAfter.length > 0 ? "danger" : "primary",
+        }
+      : groupConfirmMsg;
+    const parsed = parseConfirmationResponse(await confirmFn(confirmPayload));
+    if (!parsed.confirmed) return false;
+    if (allowRedeemMessage && parsed.message) {
+      submittedMessage = parsed.message;
+    }
+  }
 
   try {
     const batch = writeBatch(db);
@@ -272,6 +346,7 @@ export async function redeemGroup({
         type: "group",
         contributors,
         ...(r.cardId ? { cardId: r.cardId } : {}),
+        ...(submittedMessage ? { studentMessage: submittedMessage } : {}),
       };
 
       let newCards = [...(st.cards || [])];

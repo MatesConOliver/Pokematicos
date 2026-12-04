@@ -48,6 +48,16 @@ export default function CardEditModal({
       : [{ cardId: "", count: 1 }]
   );
 
+  // Optional redemption message box (rewards only)
+  const [allowRedeemMessage, setAllowRedeemMessage] = useState(() =>
+    Boolean((card.category || "points") === "rewards" && card.allowRedeemMessage)
+  );
+  const [redeemMessagePrompt, setRedeemMessagePrompt] = useState(() =>
+    (card.category || "points") === "rewards" && card.allowRedeemMessage
+      ? card.redeemMessagePrompt || ""
+      : ""
+  );
+
   const [linkedStreakIds, setLinkedStreakIds] = useState(
     () => (Array.isArray(card.linkedStreakIds) ? card.linkedStreakIds.filter(Boolean).map(String) : [])
   );
@@ -124,6 +134,10 @@ export default function CardEditModal({
                   setStreakPick("");
                   setStreakLookup("");
                   setIsCombo(false);
+                }
+                if (next !== "rewards") {
+                  setAllowRedeemMessage(false);
+                  setRedeemMessagePrompt("");
                 }
               }}
               style={{ width: 220 }}
@@ -540,6 +554,69 @@ export default function CardEditModal({
             </div>
           )}
 
+          {/* Optional redemption message configuration (rewards only) */}
+          {category === "rewards" && (
+            <div
+              style={{
+                border: "1px solid #fde68a",
+                borderRadius: 12,
+                padding: 12,
+                background: allowRedeemMessage ? "#fffbeb" : "#f8fafc",
+              }}
+            >
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  cursor: "pointer",
+                  fontWeight: 800,
+                  fontSize: 14,
+                  color: "#b45309",
+                  minHeight: 28,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={allowRedeemMessage}
+                  onChange={(e) => setAllowRedeemMessage(e.target.checked)}
+                  style={{ width: 16, height: 16, accentColor: "#d97706" }}
+                />
+                💬 Allow optional message box on redemption
+              </label>
+
+              {allowRedeemMessage && (
+                <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
+                  <label
+                    htmlFor="edit-redeem-message-prompt"
+                    style={{ fontSize: 12, fontWeight: 700, color: "#374151" }}
+                  >
+                    Optional prompt for students:
+                  </label>
+                  <input
+                    id="edit-redeem-message-prompt"
+                    type="text"
+                    maxLength={200}
+                    value={redeemMessagePrompt}
+                    onChange={(e) => setRedeemMessagePrompt(e.target.value)}
+                    placeholder="e.g. Write which seat, partner, or task you want to apply this to"
+                    style={{
+                      width: "100%",
+                      padding: 8,
+                      borderRadius: 8,
+                      border: "1px solid #cbd5e1",
+                      background: "#ffffff",
+                      boxSizing: "border-box",
+                    }}
+                  />
+                  <div style={{ fontSize: 11, color: "#92400e" }}>
+                    Students (and admins) will see an optional text box when confirming redemption. Only admins can view the message in News and History.
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {flagConfig && (
             <div style={{ borderTop: "1px solid #eee", paddingTop: 10 }}>
               <div style={{ fontWeight: 800, marginBottom: 8 }}>
@@ -597,6 +674,7 @@ export default function CardEditModal({
 
                 const parsedMultBonus = parseFloat(multiplierBonus);
                 const isExtra = category === "extra";
+                const isRewards = category === "rewards";
                 onSave({
                   title,
                   description,
@@ -611,6 +689,8 @@ export default function CardEditModal({
                   unlockedFile_B,
                   evolution,
                   combo,
+                  allowRedeemMessage: isRewards && allowRedeemMessage,
+                  redeemMessagePrompt: isRewards && allowRedeemMessage ? redeemMessagePrompt.trim() : "",
                 });
               }}
             >

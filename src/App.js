@@ -718,6 +718,8 @@ export default function App() {
     unlockedFile_B,
     evolution = null,
     combo = null,
+    allowRedeemMessage = false,
+    redeemMessagePrompt = "",
   }) {
     if (!ensureClassSelected()) return;
 
@@ -746,6 +748,8 @@ export default function App() {
           unlockedFileBInputRef,
           evolution,
           combo,
+          allowRedeemMessage,
+          redeemMessagePrompt,
         });
       },
     });
@@ -895,11 +899,9 @@ export default function App() {
   async function redeemGroup(classId, rewardId, participants) {
     return runMutation({
       loadingMessage: "Redeeming group reward...",
-      successMessage: "Group reward redeemed.",
       errorMessage: "Could not redeem group reward.",
-      confirmMessage: "Redeem this reward for the selected group?",
       action: async () => {
-        await redeemGroupService({
+        const ok = await redeemGroupService({
           db,
           classId,
           rewardId,
@@ -910,6 +912,10 @@ export default function App() {
           alertFn: notify,
           confirmFn: askConfirmation,
         });
+        if (ok) {
+          notify("Group reward redeemed.");
+        }
+        return ok;
       },
     });
   }
@@ -1978,9 +1984,10 @@ export default function App() {
         />
       )}
 
-      {/* Public student history modal (visible to everyone without PIN) */}
+      {/* Public student history modal (visible to everyone without PIN; admin-only reward messages gated by mode) */}
       {historyStudent && (
         <StudentHistoryModal
+          mode={mode}
           student={historyStudent}
           onClose={() => setHistoryStudentId(null)}
           db={db}

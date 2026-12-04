@@ -267,6 +267,8 @@ export function buildNoticeBoardData({
         const rewardImageURL = linkedRewardCard
           ? getCardDisplayImage(linkedRewardCard, studentFlag, false)
           : "";
+        const studentMessage =
+          typeof entry.studentMessage === "string" ? entry.studentMessage.trim() : "";
         rawItems.push({
           id: `reward:ind:${student.id || studentName}:${entry.id || `${ts}_${idx}`}`,
           type: "rewardRedeemed",
@@ -280,11 +282,14 @@ export function buildNoticeBoardData({
           rewardTitle,
           cost: Number(entry.cost || 0),
           imageURL: rewardImageURL,
+          ...(studentMessage ? { studentMessage } : {}),
         });
       } else {
         const rewardImageURL = linkedRewardCard
           ? getCardDisplayImage(linkedRewardCard, defaultPreviewFlag, false)
           : "";
+        const entryMessage =
+          typeof entry.studentMessage === "string" ? entry.studentMessage.trim() : "";
         const groupKey = `${entry.date || ts}__${entry.rewardId || ""}__${rewardTitle}`;
         if (!groupRedeems.has(groupKey)) {
           const contributors = Array.isArray(entry.contributors) ? entry.contributors : [];
@@ -304,10 +309,14 @@ export function buildNoticeBoardData({
             hasContributorsList,
             contributorCount,
             fallbackParticipantKeys: new Set(),
+            studentMessage: entryMessage,
           });
         }
 
         const grp = groupRedeems.get(groupKey);
+        if (!grp.studentMessage && entryMessage) {
+          grp.studentMessage = entryMessage;
+        }
         if (!grp.hasContributorsList && Number(entry.cost || 0) >= 1) {
           grp.fallbackParticipantKeys.add(student.id || studentName);
         }
@@ -332,6 +341,7 @@ export function buildNoticeBoardData({
       rewardTitle: grp.rewardTitle,
       contributorCount: peopleCount,
       imageURL: grp.imageURL || "",
+      ...(grp.studentMessage ? { studentMessage: grp.studentMessage } : {}),
     });
   }
 

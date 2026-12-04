@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { getCardDisplayImage } from "../../utils/cardImageUtils";
 
@@ -11,6 +11,12 @@ export default function FeedbackDialog({
   onResolveConfirmation,
   onDismissLevelUp,
 }) {
+  const [draftMessage, setDraftMessage] = useState("");
+
+  useEffect(() => {
+    setDraftMessage("");
+  }, [confirmation]);
+
   useEffect(() => {
     if (!notice) return undefined;
     const timer = window.setTimeout(onDismissNotice, 4200);
@@ -136,16 +142,70 @@ export default function FeedbackDialog({
       )}
 
       {confirmation && (
-        <div className="modal-backdrop" role="presentation">
+        <div className="modal-backdrop" role="presentation" style={{ zIndex: 1150 }}>
           <div className="feedback-dialog" role="alertdialog" aria-modal="true" aria-labelledby="feedback-dialog-title">
             <div className="feedback-dialog-icon" aria-hidden="true">!</div>
-            <h3 id="feedback-dialog-title">Please confirm</h3>
+            <h3 id="feedback-dialog-title">{confirmation.title || "Please confirm"}</h3>
             <p>{confirmation.message}</p>
+
+            {confirmation.allowMessage && (
+              <div style={{ marginTop: 14, display: "grid", gap: 6, textAlign: "left" }}>
+                <label
+                  htmlFor="confirm-redeem-message"
+                  style={{ fontSize: 13, fontWeight: 700, color: "#1e293b", lineHeight: 1.35 }}
+                >
+                  {confirmation.messagePrompt || "Message for your teacher"}{" "}
+                  <span style={{ fontWeight: 500, color: "#64748b", fontSize: 12 }}>(Optional)</span>
+                </label>
+                <textarea
+                  id="confirm-redeem-message"
+                  rows={3}
+                  maxLength={confirmation.messageMaxLength || 300}
+                  value={draftMessage}
+                  onChange={(e) => setDraftMessage(e.target.value)}
+                  placeholder={confirmation.messagePlaceholder || "Write an optional note..."}
+                  style={{
+                    width: "100%",
+                    padding: "9px 11px",
+                    borderRadius: 10,
+                    border: "1px solid #cbd5e1",
+                    background: "#ffffff",
+                    color: "#0f172a",
+                    fontSize: 14,
+                    fontFamily: "inherit",
+                    resize: "vertical",
+                    boxSizing: "border-box",
+                  }}
+                />
+                <div style={{ fontSize: 11, color: "#64748b", textAlign: "right" }}>
+                  {draftMessage.length} / {confirmation.messageMaxLength || 300}
+                </div>
+              </div>
+            )}
+
             <div className="feedback-dialog-actions">
-              <button type="button" className="btn" onClick={() => onResolveConfirmation(false)}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  onResolveConfirmation(
+                    confirmation.allowMessage ? { confirmed: false, message: "" } : false
+                  )
+                }
+              >
                 Cancel
               </button>
-              <button type="button" className="btn danger" onClick={() => onResolveConfirmation(true)}>
+              <button
+                type="button"
+                className={confirmation.confirmTone === "primary" ? "btn primary" : "btn danger"}
+                onClick={() =>
+                  onResolveConfirmation(
+                    confirmation.allowMessage
+                      ? { confirmed: true, message: draftMessage.trim() }
+                      : true
+                  )
+                }
+              >
                 Confirm
               </button>
             </div>

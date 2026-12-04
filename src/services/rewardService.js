@@ -178,6 +178,10 @@ export function buildUnifiedRewards(cards = [], legacyRewards = []) {
 
   const cardRewards = rewardCards.map((c) => {
     const legacy = legacyByCardId.get(c.id) || null;
+    const allowRedeemMessage = Boolean(c.allowRedeemMessage);
+    const redeemMessagePrompt = allowRedeemMessage
+      ? String(c.redeemMessagePrompt || "").trim()
+      : "";
     return {
       id: c.id,
       title: c.title || "",
@@ -186,6 +190,12 @@ export function buildUnifiedRewards(cards = [], legacyRewards = []) {
       cardId: c.id,
       legacyRewardId: legacy?.id || null,
       isCardReward: true,
+      ...(allowRedeemMessage
+        ? {
+            allowRedeemMessage: true,
+            redeemMessagePrompt,
+          }
+        : {}),
     };
   });
 

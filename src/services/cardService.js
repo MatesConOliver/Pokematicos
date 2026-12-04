@@ -31,6 +31,23 @@ import {
 import { isCardUnlockedForStudent } from "./cardEvolutionService";
 import { normalizeComboConfig, applyComboCardGrants } from "./cardComboService";
 
+export function normalizeRewardMessageConfig({
+  category = "points",
+  allowRedeemMessage = false,
+  redeemMessagePrompt = "",
+} = {}) {
+  if ((category || "points") !== "rewards" || !allowRedeemMessage) {
+    return {
+      allowRedeemMessage: false,
+      redeemMessagePrompt: "",
+    };
+  }
+  return {
+    allowRedeemMessage: true,
+    redeemMessagePrompt: String(redeemMessagePrompt || "").trim().slice(0, 200),
+  };
+}
+
 export async function updateCard({
   db,
   storage,
@@ -148,6 +165,27 @@ export async function updateCard({
       updatePayload.combo = null;
     }
 
+    if (
+      updates?.allowRedeemMessage !== undefined ||
+      updates?.redeemMessagePrompt !== undefined ||
+      nextCategory !== "rewards" ||
+      prev.allowRedeemMessage
+    ) {
+      const msgCfg = normalizeRewardMessageConfig({
+        category: nextCategory,
+        allowRedeemMessage:
+          updates?.allowRedeemMessage !== undefined
+            ? updates.allowRedeemMessage
+            : prev.allowRedeemMessage,
+        redeemMessagePrompt:
+          updates?.redeemMessagePrompt !== undefined
+            ? updates.redeemMessagePrompt
+            : prev.redeemMessagePrompt,
+      });
+      updatePayload.allowRedeemMessage = msgCfg.allowRedeemMessage;
+      updatePayload.redeemMessagePrompt = msgCfg.redeemMessagePrompt;
+    }
+
     await updateDoc(cardRef, updatePayload);
   } catch (err) {
     console.error("updateCard error", err);
@@ -175,6 +213,8 @@ export async function createCard({
   evolution = null,
   combo = null,
   multiplierBonus = 0,
+  allowRedeemMessage = false,
+  redeemMessagePrompt = "",
   alertFn = typeof window !== "undefined" ? window.alert.bind(window) : null,
 }) {
   if (!classId) return;
@@ -231,6 +271,12 @@ export async function createCard({
         ? Number(multiplierBonus)
         : 0;
 
+    const msgCfg = normalizeRewardMessageConfig({
+      category: nextCategory,
+      allowRedeemMessage,
+      redeemMessagePrompt,
+    });
+
     const payload = {
       title: title.trim(),
       description: description || "",
@@ -248,6 +294,12 @@ export async function createCard({
           }),
       evolution: evolution || null,
       combo: normalizeComboConfig(combo, { category: nextCategory }),
+      ...(nextCategory === "rewards"
+        ? {
+            allowRedeemMessage: msgCfg.allowRedeemMessage,
+            redeemMessagePrompt: msgCfg.redeemMessagePrompt,
+          }
+        : {}),
       createdAt: Date.now(),
     };
 

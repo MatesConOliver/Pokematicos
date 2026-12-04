@@ -317,6 +317,29 @@ export default function CardPreviewModal({
                 </div>
               )}
 
+              {mode === "admin" &&
+                (cardPreview.category || "points") === "rewards" &&
+                cardPreview.allowRedeemMessage && (
+                  <div
+                    style={{
+                      marginTop: 14,
+                      padding: 12,
+                      borderRadius: 12,
+                      background: "#fffbeb",
+                      border: "1px solid #fde68a",
+                    }}
+                  >
+                    <div style={{ fontWeight: 800, fontSize: 13, color: "#b45309", marginBottom: 4 }}>
+                      💬 Optional redemption message enabled
+                    </div>
+                    <div style={{ fontSize: 12, color: "#78350f", wordBreak: "break-word" }}>
+                      {cardPreview.redeemMessagePrompt
+                        ? `Prompt: "${cardPreview.redeemMessagePrompt}"`
+                        : "Students can write an optional note when confirming redemption (visible only to admins)."}
+                    </div>
+                  </div>
+                )}
+
               <div style={{ marginTop: "auto", paddingTop: 16, display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button className="btn" onClick={onClose}>
                   Close
