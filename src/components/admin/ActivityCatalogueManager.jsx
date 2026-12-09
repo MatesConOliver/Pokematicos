@@ -727,64 +727,8 @@ export function ActivityCatalogueManager({ db, classId, alertFn }) {
                   fontWeight: 700,
                 }}
               >
-                Statistics ({PREDEFINED_ACTIVITY_PACKS.estadi.activities.length} ·{" "}
+                Statistics MYP5 Completed ({PREDEFINED_ACTIVITY_PACKS.estadi.activities.length} ·{" "}
                 {PREDEFINED_ACTIVITY_PACKS.estadi.activities.reduce((s, a) => s + a.pointsAwarded, 0)} pts)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleLoadPack(["probab"])}
-                style={{
-                  padding: "7px 12px",
-                  background: "#f0fdfa",
-                  color: "#0f766e",
-                  border: "1px solid #99f6e4",
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  fontSize: 12,
-                  fontWeight: 700,
-                }}
-              >
-                Probability ({PREDEFINED_ACTIVITY_PACKS.probab.activities.length} ·{" "}
-                {PREDEFINED_ACTIVITY_PACKS.probab.activities.reduce((s, a) => s + a.pointsAwarded, 0)} pts)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleLoadPack(["estadi", "probab"])}
-                style={{
-                  padding: "7px 12px",
-                  background: "#f5f3ff",
-                  color: "#6d28d9",
-                  border: "1px solid #ddd6fe",
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  fontSize: 12,
-                  fontWeight: 700,
-                }}
-              >
-                Both 4º Packs (
-                {PREDEFINED_ACTIVITY_PACKS.estadi.activities.length +
-                  PREDEFINED_ACTIVITY_PACKS.probab.activities.length}{" "}
-                ·{" "}
-                {PREDEFINED_ACTIVITY_PACKS.estadi.activities.reduce((s, a) => s + a.pointsAwarded, 0) +
-                  PREDEFINED_ACTIVITY_PACKS.probab.activities.reduce((s, a) => s + a.pointsAwarded, 0)}{" "}
-                pts)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleLoadPack(["ration"])}
-                style={{
-                  padding: "7px 12px",
-                  background: "#fdf4ff",
-                  color: "#7e22ce",
-                  border: "1px solid #e9d5ff",
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  fontSize: 12,
-                  fontWeight: 700,
-                }}
-              >
-                Rationals 3º ESO ({PREDEFINED_ACTIVITY_PACKS.ration.activities.length} ·{" "}
-                {PREDEFINED_ACTIVITY_PACKS.ration.activities.reduce((s, a) => s + a.pointsAwarded, 0)} pts)
               </button>
               <button
                 type="button"
