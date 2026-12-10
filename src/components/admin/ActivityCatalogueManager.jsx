@@ -709,27 +709,29 @@ export function ActivityCatalogueManager({ db, classId, alertFn }) {
                 📦 Bulk Upload Activities to Selected Class
               </h4>
               <div style={{ fontSize: 12, color: "#475569" }}>
-                Load a predefined app pack or paste JSON, adjust points/cards if needed, and upload in one batch.
+                Paste JSON, adjust points/cards if needed, and upload in one batch.
               </div>
             </div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                onClick={() => handleLoadPack(["estadi"])}
-                style={{
-                  padding: "7px 12px",
-                  background: "#eff6ff",
-                  color: "#1d4ed8",
-                  border: "1px solid #bfdbfe",
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  fontSize: 12,
-                  fontWeight: 700,
-                }}
-              >
-                Statistics MYP5 Completed ({PREDEFINED_ACTIVITY_PACKS.estadi.activities.length} ·{" "}
-                {PREDEFINED_ACTIVITY_PACKS.estadi.activities.reduce((s, a) => s + a.pointsAwarded, 0)} pts)
-              </button>
+              {Object.values(PREDEFINED_ACTIVITY_PACKS).map((pack) => (
+                <button
+                  key={pack.id}
+                  type="button"
+                  onClick={() => handleLoadPack([pack.id])}
+                  style={{
+                    padding: "7px 12px",
+                    background: "#eff6ff",
+                    color: "#1d4ed8",
+                    border: "1px solid #bfdbfe",
+                    borderRadius: 6,
+                    cursor: "pointer",
+                    fontSize: 12,
+                    fontWeight: 700,
+                  }}
+                >
+                  {pack.label || pack.id}
+                </button>
+              ))}
               <button
                 type="button"
                 onClick={() => setJsonImportOpen((v) => !v)}

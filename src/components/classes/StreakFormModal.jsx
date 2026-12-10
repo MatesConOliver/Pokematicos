@@ -1,7 +1,26 @@
+import React, { useEffect, useState } from "react";
+import {
+  WEEKLY_RESET_DAYS,
+  normalizeAutoResetConfig,
+} from "../../utils/streakResetUtils";
+
 export default function StreakFormModal({ request, cards, onClose, onSave }) {
+  const initial = request?.initial || {};
+  const initialReset = normalizeAutoResetConfig(initial.autoReset);
+  const [resetMode, setResetMode] = useState(initialReset.mode);
+  const [weeklyDay, setWeeklyDay] = useState(
+    initialReset.mode === "weekly" ? initialReset.dayOfWeek : 0
+  );
+
+  useEffect(() => {
+    if (!request) return;
+    const norm = normalizeAutoResetConfig(request.initial?.autoReset);
+    setResetMode(norm.mode);
+    setWeeklyDay(norm.mode === "weekly" ? norm.dayOfWeek : 0);
+  }, [request]);
+
   if (!request) return null;
 
-  const initial = request.initial || {};
   const selectedRewardIds = Array.isArray(request.rewardCardIds)
     ? request.rewardCardIds
     : Array.isArray(initial.rewardCardIds)
@@ -16,20 +35,32 @@ export default function StreakFormModal({ request, cards, onClose, onSave }) {
 
     if (!emoji || !Number.isFinite(max) || max <= 0) return;
 
+    const autoReset = normalizeAutoResetConfig(
+      resetMode === "weekly"
+        ? { mode: "weekly", dayOfWeek: Number(weeklyDay) }
+        : { mode: resetMode }
+    );
+
     onSave({
       emoji,
       max,
       float: form.get("float") === "on",
       stickyCelebrate: form.get("stickyCelebrate") === "on",
       rewardCardIds: selectedRewardIds,
+      autoReset,
     });
   }
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <form className="modal form-modal" onSubmit={submit} onClick={(event) => event.stopPropagation()}>
+      <form
+        key={initial.id || "new"}
+        className="modal form-modal"
+        onSubmit={submit}
+        onClick={(event) => event.stopPropagation()}
+      >
         <h3 style={{ marginTop: 0 }}>{request.title || "Create streak"}</h3>
-        <p className="muted">Set the goal and what happens when students reach it.</p>
+        <p className="muted">Set the goal, optional auto-reset, and what happens when students reach it.</p>
 
         <label className="form-field">
           <span>Emoji</span>
@@ -50,6 +81,57 @@ export default function StreakFormModal({ request, cards, onClose, onSave }) {
           <input name="stickyCelebrate" type="checkbox" defaultChecked={!!initial.stickyCelebrate} />
           <span><strong>Persistent celebration</strong><small>Keep the celebration visible for the rest of the day after a reset.</small></span>
         </label>
+
+        <fieldset className="reward-picker">
+          <legend>Automatic reset (optional)</legend>
+          <label className="form-field" style={{ marginTop: 4 }}>
+            <span>Reset schedule</span>
+            <select
+              className="select"
+              name="autoResetMode"
+              value={resetMode}
+              onChange={(e) => setResetMode(e.target.value)}
+            >
+              <option value="none">No automatic reset</option>
+              <option value="weekly">Weekly — after a chosen day (00:00)</option>
+              <option value="monthly">Monthly — end of month (00:00)</option>
+              <option value="on_max">Individual — end of day max is reached (00:00)</option>
+            </select>
+          </label>
+
+          {resetMode === "weekly" && (
+            <label className="form-field" style={{ marginTop: 10 }}>
+              <span>Last included day of each week</span>
+              <select
+                className="select"
+                name="weeklyDay"
+                value={weeklyDay}
+                onChange={(e) => setWeeklyDay(Number(e.target.value))}
+              >
+                {WEEKLY_RESET_DAYS.map((d) => (
+                  <option key={d.value} value={d.value}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+              <small className="muted" style={{ fontWeight: 400 }}>
+                The chosen day is included until 00:00 before resetting for the next week.
+              </small>
+            </label>
+          )}
+
+          {resetMode === "monthly" && (
+            <div className="muted" style={{ marginTop: 8, fontSize: 12 }}>
+              The last day of each month is included until 00:00 on the 1st.
+            </div>
+          )}
+
+          {resetMode === "on_max" && (
+            <div className="muted" style={{ marginTop: 8, fontSize: 12 }}>
+              Resets individually at 00:00 after the day each student reaches the maximum.
+            </div>
+          )}
+        </fieldset>
 
         <fieldset className="reward-picker">
           <legend>Reward cards at the maximum</legend>

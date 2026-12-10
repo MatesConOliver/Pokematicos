@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import EmojiParty from "../common/EmojiParty";
-import { todayISODate, formatWeekdayMonthDay } from "../../utils/dateUtils";
+import { formatWeekdayMonthDay } from "../../utils/dateUtils";
+import { getEffectiveStreakEntry, getMadridISODate } from "../../utils/streakResetUtils";
 import { isTodayInFloatWindows, computeEffectiveMultiplier } from "../../utils/floatWindowUtils";
 import { ActivityCatalogueManager } from "../admin/ActivityCatalogueManager";
 import { getCardDisplayImage } from "../../utils/cardImageUtils";
@@ -35,7 +36,7 @@ export default function StudentsPanel({
 }) {
   const [showActivityCatalogue, setShowActivityCatalogue] = useState(false);
   const scrollContainerRef = useRef(null);
-  const today = todayISODate();
+  const today = getMadridISODate();
   const cardsById = useMemo(() => new Map((cards || []).map((c) => [c.id, c])), [cards]);
 
   return (
@@ -177,7 +178,8 @@ export default function StudentsPanel({
               };
 
               const partyStreaks = streakConfigs.filter((cfg) => {
-                const streak = (student.streaks && student.streaks[cfg.id]) || { value: 0, maxAchievedOn: "" };
+                const rawStreak = (student.streaks && student.streaks[cfg.id]) || { value: 0, maxAchievedOn: "" };
+                const streak = getEffectiveStreakEntry(rawStreak, cfg, today);
                 return isCelebratingToday(cfg, streak);
               });
 
@@ -264,7 +266,8 @@ export default function StudentsPanel({
                       {streakConfigs.length > 0 ? (
                         <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                           {streakConfigs.map((cfg) => {
-                            const streak = (student.streaks && student.streaks[cfg.id]) || { value: 0, lastUpdated: "" };
+                            const rawStreak = (student.streaks && student.streaks[cfg.id]) || { value: 0, lastUpdated: "" };
+                            const streak = getEffectiveStreakEntry(rawStreak, cfg, today);
                             const emojiLine = streak.value > 0 ? (cfg.emoji || "").repeat(streak.value) : (
                               <span style={{ textDecoration: "line-through", opacity: 0.5 }}>{cfg.emoji}</span>
                             );

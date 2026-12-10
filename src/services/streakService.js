@@ -8,7 +8,13 @@ import {
 } from "firebase/firestore";
 
 import { uid } from "../utils/helpers";
-import { todayISODate, addDaysISO } from "../utils/dateUtils";
+import { addDaysISO } from "../utils/dateUtils";
+import {
+  getMadridISODate,
+  normalizeAutoResetConfig,
+  getEffectiveStreakEntry,
+  computeAutoResetUpdatesForStudents,
+} from "../utils/streakResetUtils";
 import { normalizeFloatWindows, computeEffectiveMultiplier } from "../utils/floatWindowUtils";
 import { grantStreakMaxRewardCards } from "./rewardService";
 import { applyComboCardGrants } from "./cardComboService";
@@ -31,7 +37,7 @@ export async function addStreakTypeForClass({
   const values = await formFn({});
   if (!values) return;
 
-  const { emoji, max, float, stickyCelebrate, rewardCardIds } = values;
+  const { emoji, max, float, stickyCelebrate, rewardCardIds, autoReset } = values;
   if (!Number.isFinite(max) || max <= 0) {
     if (alertFn) alertFn("Maximum must be a number greater than 0.");
     return;
@@ -46,6 +52,7 @@ export async function addStreakTypeForClass({
     float,
     stickyCelebrate,
     rewardCardIds,
+    autoReset: normalizeAutoResetConfig(autoReset),
   };
 
   try {
@@ -57,6 +64,98 @@ export async function addStreakTypeForClass({
     console.error(err);
     if (alertFn) alertFn("Could not create streak type. See console for details.");
   }
+}
+
+export async function editStreakTypeForClass({
+  db,
+  classId,
+  classesList,
+  streakId,
+  formFn,
+  alertFn = typeof window !== "undefined" ? window.alert.bind(window) : null,
+}) {
+  if (!classId || !streakId) {
+    if (alertFn) alertFn("Select a class first");
+    return;
+  }
+  if (!formFn) return;
+
+  try {
+    const clsRef = doc(db, `classes/${classId}`);
+    let current = (Array.isArray(classesList) ? classesList : []).find((c) => c.id === classId)?.streakConfigs;
+    if (!Array.isArray(current)) {
+      const snap = await getDoc(clsRef);
+      current = snap.exists() ? (snap.data()?.streakConfigs || []) : [];
+    }
+    const found = current.find((c) => c.id === streakId);
+    if (!found) {
+      if (alertFn) alertFn("Streak type not found.");
+      return;
+    }
+
+    const values = await formFn(found);
+    if (!values) return;
+
+    const { emoji, max, float, stickyCelebrate, rewardCardIds, autoReset } = values;
+    if (!Number.isFinite(max) || max <= 0) {
+      if (alertFn) alertFn("Maximum must be a number greater than 0.");
+      return;
+    }
+
+    const updated = current.map((cfg) =>
+      cfg.id === streakId
+        ? {
+            ...cfg,
+            emoji,
+            max,
+            float: !!float,
+            stickyCelebrate: !!stickyCelebrate,
+            rewardCardIds: Array.isArray(rewardCardIds) ? rewardCardIds : [],
+            autoReset: normalizeAutoResetConfig(autoReset),
+          }
+        : cfg
+    );
+
+    await updateDoc(clsRef, { streakConfigs: updated });
+    if (alertFn) alertFn("Streak updated for this class.");
+  } catch (err) {
+    console.error("editStreakTypeForClass error", err);
+    if (alertFn) alertFn("Could not update streak type. See console for details.");
+  }
+}
+
+export async function syncAutoResetStreaksForClass({
+  db,
+  classId,
+  students,
+  streakConfigs,
+  todayISO = getMadridISODate(),
+}) {
+  if (!db || !classId) return 0;
+  const updates = computeAutoResetUpdatesForStudents({
+    students,
+    streakConfigs,
+    todayISO,
+  });
+  if (updates.length === 0) return 0;
+
+  let batch = writeBatch(db);
+  let writes = 0;
+
+  for (const item of updates) {
+    const ref = doc(db, `classes/${classId}/students/${item.studentId}`);
+    batch.update(ref, { streaks: item.nextStreaks });
+    writes++;
+
+    if (writes >= 450) {
+      await batch.commit();
+      batch = writeBatch(db);
+      writes = 0;
+    }
+  }
+
+  if (writes > 0) await batch.commit();
+  return updates.length;
 }
 
 export function promptPickRewardCardIds({
@@ -163,10 +262,8 @@ export async function changeStudentStreakValue({
     if (!snap.exists()) return;
     const data = snap.data();
 
+    const today = getMadridISODate();
     const streaks = data.streaks || {};
-    const existingEntry = streaks[streakId] || {};
-    const current = existingEntry.value || 0;
-
     const cfg = maxValueOrCfg && typeof maxValueOrCfg === "object" ? maxValueOrCfg : null;
     const maxValue =
       typeof maxValueOrCfg === "number"
@@ -175,13 +272,19 @@ export async function changeStudentStreakValue({
         ? cfg.max
         : 0;
 
+    const existingEntry = getEffectiveStreakEntry(
+      streaks[streakId] || {},
+      cfg || { max: maxValue },
+      today
+    );
+    const current = existingEntry.value || 0;
+
     let next = current + delta;
     if (next < 0) next = 0;
     if (typeof maxValue === "number" && maxValue > 0 && next > maxValue) {
       next = maxValue;
     }
 
-    const today = todayISODate();
     const prevMaxAchievedOn = existingEntry.maxAchievedOn || "";
     const prevMaxAchievedAt = existingEntry.maxAchievedAt || "";
 
@@ -303,7 +406,7 @@ export async function editStudentFloatWindow({
   alertFn = typeof window !== "undefined" ? window.alert.bind(window) : null,
 }) {
   try {
-    const today = todayISODate();
+    const today = getMadridISODate();
     const studentRef = doc(db, `classes/${classId}/students/${studentId}`);
     const snap = await getDoc(studentRef);
     if (!snap.exists()) return;
@@ -388,7 +491,7 @@ export async function bulkChangeStreakValue({
   }
 
   try {
-    const today = todayISODate();
+    const today = getMadridISODate();
     const maxValue = typeof cfg?.max === "number" ? cfg.max : 0;
 
     const snaps = await Promise.all(
@@ -401,7 +504,7 @@ export async function bulkChangeStreakValue({
     let floatSchedule = null;
     if (delta > 0 && cfg?.float) {
       const willCrossAny = studentsData.some(({ data }) => {
-        const entry = (data.streaks || {})[streakId] || {};
+        const entry = getEffectiveStreakEntry((data.streaks || {})[streakId] || {}, cfg, today);
         const current = entry.value || 0;
         let next = current + delta;
         if (maxValue > 0 && next > maxValue) next = maxValue;
@@ -422,7 +525,7 @@ export async function bulkChangeStreakValue({
 
     for (const { ref, data } of studentsData) {
       const streaks = data.streaks || {};
-      const existingEntry = streaks[streakId] || {};
+      const existingEntry = getEffectiveStreakEntry(streaks[streakId] || {}, cfg, today);
       const current = existingEntry.value || 0;
 
       let next = current + delta;
@@ -617,7 +720,7 @@ export async function deleteStreakTypeForClass({
 }
 
 export async function incrementLinkedStreakIfNeeded(sdata, idsOrId, opts = {}, activeClass = null) {
-  const today = todayISODate();
+  const today = getMadridISODate();
   const ids = Array.isArray(idsOrId)
     ? idsOrId.filter(Boolean)
     : (idsOrId ? [idsOrId] : []);
@@ -635,10 +738,14 @@ export async function incrementLinkedStreakIfNeeded(sdata, idsOrId, opts = {}, a
   const defaultDur = Number.isFinite(opts.defaultDurationDays) ? opts.defaultDurationDays : 7;
 
   for (const id of ids) {
-    const prev = streaks[id] || { value: 0, lastUpdated: "", maxAchievedOn: "", floatWindows: [] };
+    const cfg = (activeClass?.streakConfigs || []).find((c) => c.id === id) || null;
+    const prev = getEffectiveStreakEntry(
+      streaks[id] || { value: 0, lastUpdated: "", maxAchievedOn: "", floatWindows: [] },
+      cfg,
+      today
+    );
     if ((prev.lastUpdated || "") === today) continue;
 
-    const cfg = (activeClass?.streakConfigs || []).find((c) => c.id === id) || null;
     const max = typeof cfg?.max === "number" ? cfg.max : 0;
 
     let nextVal = (prev.value || 0) + 1;
@@ -692,7 +799,7 @@ export async function incrementLinkedStreakIfNeeded(sdata, idsOrId, opts = {}, a
 }
 
 export function incrementStreaksNoFloatWindows(sdata, ids, streakConfigs) {
-  const today = todayISODate();
+  const today = getMadridISODate();
   const streaks = { ...(sdata.streaks || {}) };
   let changed = false;
 
@@ -700,11 +807,15 @@ export function incrementStreaksNoFloatWindows(sdata, ids, streakConfigs) {
   const crossedMaxIds = [];
 
   for (const id of (Array.isArray(ids) ? ids.filter(Boolean) : [])) {
-    const prev = streaks[id] || { value: 0, lastUpdated: "", maxAchievedOn: "", floatWindows: [] };
+    const cfg = (streakConfigs || []).find((c) => c.id === id) || null;
+    const prev = getEffectiveStreakEntry(
+      streaks[id] || { value: 0, lastUpdated: "", maxAchievedOn: "", floatWindows: [] },
+      cfg,
+      today
+    );
 
     if ((prev.lastUpdated || "") === today) continue;
 
-    const cfg = (streakConfigs || []).find((c) => c.id === id) || null;
     const max = typeof cfg?.max === "number" ? cfg.max : 0;
 
     let nextVal = (prev.value || 0) + 1;

@@ -8,7 +8,7 @@ import {
   query,
   where,
 } from "firebase/firestore";
-import { todayISODate } from "../utils/dateUtils";
+import { getEffectiveStreakEntry, getMadridISODate } from "../utils/streakResetUtils";
 import { isCardUnlockedForStudent } from "./cardEvolutionService";
 import { isComboCard } from "./cardComboService";
 
@@ -139,7 +139,7 @@ export function collectBatchFloatingMaxHits({
   classById = new Map(),
   cardByKey = new Map(),
   studentByKey = new Map(),
-  today = todayISODate(),
+  today = getMadridISODate(),
 }) {
   const hitsByStreakKey = new Map();
   const simulatedUpdatedToday = new Set();
@@ -164,7 +164,8 @@ export function collectBatchFloatingMaxHits({
       const cfg = streakConfigs.find((c) => c.id === streakId);
       if (!cfg || !cfg.float) continue;
 
-      const prev = (stu.streaks && stu.streaks[streakId]) || { value: 0, lastUpdated: "" };
+      const rawPrev = (stu.streaks && stu.streaks[streakId]) || { value: 0, lastUpdated: "" };
+      const prev = getEffectiveStreakEntry(rawPrev, cfg, today);
       if ((prev.lastUpdated || "") === today) continue;
 
       const simKey = `${r.classId}:${r.studentId}:${streakId}`;
@@ -240,7 +241,7 @@ export async function prepareBatchFloatSchedules({
     }),
   ]);
 
-  const today = todayISODate();
+  const today = getMadridISODate();
   const hitsByStreakKey = collectBatchFloatingMaxHits({
     requests: cardRequests,
     classById,

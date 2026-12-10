@@ -35,6 +35,8 @@ import {
 } from "./services/requestService";
 import {
   addStreakTypeForClass,
+  editStreakTypeForClass,
+  syncAutoResetStreaksForClass,
   changeStudentStreakValue,
   deleteStreakTypeForClass,
   resetStudentStreak,
@@ -69,7 +71,10 @@ import {
 } from "./services/cardEvolutionService";
 import { getCardDisplayImage } from "./utils/cardImageUtils";
 import { safeLower, round2, PASTEL_COLORS } from "./utils/helpers";
-import { todayISODate } from "./utils/dateUtils";
+import {
+  computeAutoResetUpdatesForStudents,
+  getMadridISODate,
+} from "./utils/streakResetUtils";
 import {
   editClassName,
   endClassActivity,
@@ -148,6 +153,7 @@ export default function App() {
   const [showClassFlagModal, setShowClassFlagModal] = useState(false);
   const [viewFlag, setViewFlag] = useState("A");
   const appliedFlagClassRef = useRef(null);
+  const autoResetSyncInFlightRef = useRef(new Set());
   const {
     notice,
     levelUpNotice,
@@ -259,6 +265,37 @@ export default function App() {
   useEffect(() => {
     if (openProfileFlag && mode !== "admin") setViewFlag(openProfileFlag);
   }, [openProfileFlag, profileStudentId, mode]);
+
+  // Persist any newly expired auto-reset streaks to Firestore when an admin views a class.
+  useEffect(() => {
+    if (mode !== "admin" || !activeClassId || loadingStudents) return;
+    const streakConfigs = activeClass?.streakConfigs;
+    if (!Array.isArray(streakConfigs) || streakConfigs.length === 0) return;
+    if (!Array.isArray(students) || students.length === 0) return;
+
+    const todayISO = getMadridISODate();
+    const updates = computeAutoResetUpdatesForStudents({
+      students,
+      streakConfigs,
+      todayISO,
+    });
+    if (updates.length === 0) return;
+
+    const syncKey = `${activeClassId}:${todayISO}:${updates.map((u) => u.studentId).sort().join(",")}`;
+    if (autoResetSyncInFlightRef.current.has(syncKey)) return;
+    autoResetSyncInFlightRef.current.add(syncKey);
+
+    syncAutoResetStreaksForClass({
+      db,
+      classId: activeClassId,
+      students,
+      streakConfigs,
+      todayISO,
+    }).catch((err) => {
+      console.error("syncAutoResetStreaksForClass error", err);
+      autoResetSyncInFlightRef.current.delete(syncKey);
+    });
+  }, [mode, activeClassId, loadingStudents, activeClass, students]);
 
   const giveableCardsForProfile = useMemo(
     () => getRequestableCards(cards, activeClass?.streakConfigs),
@@ -386,7 +423,7 @@ export default function App() {
   function openFloatWindowEdit(cfg, student, editableWindow) {
     const window =
       editableWindow ||
-      pickEditableFloatWindow((student.streaks?.[cfg.id] || {}).floatWindows, todayISODate());
+      pickEditableFloatWindow((student.streaks?.[cfg.id] || {}).floatWindows, getMadridISODate());
     if (!window) return;
 
     setFloatWindowEditRequest({
@@ -1922,6 +1959,16 @@ export default function App() {
               alertFn: notify,
             })
           }
+          onEditStreakType={(cfg) =>
+            editStreakTypeForClass({
+              db,
+              classId: activeClassId,
+              classesList,
+              streakId: cfg.id,
+              formFn: requestStreakForm,
+              alertFn: notify,
+            })
+          }
         />
       )}
 
@@ -2102,6 +2149,16 @@ export default function App() {
           }}
           setCardPreview={setCardPreview}
           onEditFloatWindow={openFloatWindowEdit}
+          onEditStreakType={(cfg) =>
+            editStreakTypeForClass({
+              db,
+              classId: activeClassId,
+              classesList,
+              streakId: cfg.id,
+              formFn: requestStreakForm,
+              alertFn: notify,
+            })
+          }
         />
       )}
 

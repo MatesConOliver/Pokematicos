@@ -70,6 +70,52 @@ describe("batch request floating streak scheduling", () => {
     expect(fireGroup.students.map((s) => s.studentName)).toEqual(["Ana", "Leo"]);
   });
 
+  test("collectBatchFloatingMaxHits treats expired auto-reset streaks as starting from 0", () => {
+    const classById = new Map([
+      [
+        "c1",
+        {
+          id: "c1",
+          streakConfigs: [
+            { id: "fire", emoji: "🔥", max: 2, float: true, autoReset: { mode: "on_max" } },
+            { id: "one", emoji: "⚡", max: 1, float: true, autoReset: { mode: "on_max" } },
+          ],
+        },
+      ],
+    ]);
+
+    const cardByKey = new Map([
+      ["c1:card_a", { id: "card_a", category: "points", linkedStreakIds: ["fire", "one"] }],
+    ]);
+
+    const studentByKey = new Map([
+      [
+        "c1:s1",
+        {
+          id: "s1",
+          name: "Ana",
+          streaks: {
+            fire: { value: 2, lastUpdated: "2026-11-10", maxAchievedOn: "2026-11-10" },
+            one: { value: 1, lastUpdated: "2026-11-10", maxAchievedOn: "2026-11-10" },
+          },
+        },
+      ],
+    ]);
+
+    const hits = collectBatchFloatingMaxHits({
+      requests: [{ id: "r1", classId: "c1", studentId: "s1", cardId: "card_a", type: "card" }],
+      classById,
+      cardByKey,
+      studentByKey,
+      today: "2026-11-15",
+    });
+
+    // fire resets 2 -> 0 -> +1 = 1 (< max 2), so not hitting max
+    expect(hits.has("c1:fire")).toBe(false);
+    // one resets 1 -> 0 -> +1 = 1 (= max 1), so hits max again cleanly
+    expect(hits.get("c1:one")?.students.map((s) => s.studentName)).toEqual(["Ana"]);
+  });
+
   test("prepareBatchFloatSchedules prompts once and reuses the schedule for all affected students", async () => {
     const classData = {
       id: "c1",

@@ -5,14 +5,11 @@ import { getCardDisplayImage } from "../../utils/cardImageUtils";
 import { round2, formatPoints } from "../../utils/helpers";
 import { isCardUnlockedForStudent } from "../../services/cardEvolutionService";
 import { formatWeekdayMonthDay } from "../../utils/dateUtils";
-
-function todayISODate() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
+import {
+  formatAutoResetLabel,
+  getEffectiveStreakEntry,
+  getMadridISODate,
+} from "../../utils/streakResetUtils";
 
 export default function ManageStudentModal({
   student,
@@ -40,6 +37,7 @@ export default function ManageStudentModal({
   onValidationError,
   onResetPin,
   onEditFloatWindow,
+  onEditStreakType,
 }) {
   const [redeemRewardId, setRedeemRewardId] = useState("");
   const [redeemMode, setRedeemMode] = useState("individual");
@@ -131,10 +129,10 @@ export default function ManageStudentModal({
   }, [student.id, student.name, student.currentPoints, student.xp, student.multiplier]);
 
   const baseMultiplier = typeof student.multiplier === "number" ? student.multiplier : 1;
-  const effectiveMultiplier = computeEffectiveMultiplier(student, todayISODate(), cards);
+  const effectiveMultiplier = computeEffectiveMultiplier(student, getMadridISODate(), cards);
 
   function addQuickPoints(amount) {
-    const m = computeEffectiveMultiplier(student, todayISODate(), cards);
+    const m = computeEffectiveMultiplier(student, getMadridISODate(), cards);
     const effective = round2(Number(amount || 0) * m);
     const next = round2(Number(student.currentPoints || 0) + effective);
     setEditCurrentPoints(next);
@@ -276,17 +274,20 @@ export default function ManageStudentModal({
                 <h4 style={{ marginTop: 0 }}>Streaks</h4>
                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                   {streakConfigs.map((cfg) => {
-                    const stObj =
+                    const madridToday = getMadridISODate();
+                    const rawStObj =
                       (student.streaks && student.streaks[cfg.id]) || {
                         value: 0,
                         lastUpdated: "",
                       };
+                    const stObj = getEffectiveStreakEntry(rawStObj, cfg, madridToday);
+                    const resetLabel = formatAutoResetLabel(cfg.autoReset);
                     const emojiLine =
                       (cfg.emoji || "").repeat(stObj.value || 0) || cfg.emoji;
                     const date = stObj.lastUpdated || "";
-                    const isToday = date && date === todayISODate();
+                    const isToday = date && date === madridToday;
                     const editableWindow = cfg.float
-                      ? pickEditableFloatWindow(stObj.floatWindows, todayISODate())
+                      ? pickEditableFloatWindow(stObj.floatWindows, madridToday)
                       : null;
 
                     return (
@@ -307,6 +308,11 @@ export default function ManageStudentModal({
                           <div style={{ fontSize: 14, fontWeight: 700 }}>
                             {cfg.emoji} streak (max {cfg.max})
                           </div>
+                          {resetLabel && (
+                            <div className="muted" style={{ fontSize: 11, marginTop: 1 }}>
+                              {resetLabel}
+                            </div>
+                          )}
                           <div style={{ fontSize: 13 }}>{emojiLine}</div>
                           {date && (
                             <div
@@ -380,6 +386,16 @@ export default function ManageStudentModal({
                             >
                               Set reward cards
                             </button>
+
+                            {onEditStreakType && (
+                              <button
+                                className="btn"
+                                style={{ fontSize: 11, marginTop: 4 }}
+                                onClick={() => onEditStreakType(cfg)}
+                              >
+                                Edit streak
+                              </button>
+                            )}
 
                             <button
                               className="btn"
