@@ -685,4 +685,54 @@ describe("noticeBoardService", () => {
     expect(ind.studentMessage).toBe("Window seat please");
     expect(grp.studentMessage).toBe("Play Beethoven");
   });
+
+  test("places experienceCard above rewardRedeemed when both occur at the exact same timestamp", () => {
+    const now = Date.parse("2026-12-09T18:00:00.000Z");
+    const sameIso = "2026-12-09T15:06:10.500Z";
+    const cards = [
+      { id: "c_rew", title: "Collector", category: "rewards", points: 100 },
+      { id: "c_xp1", title: "Math knower", category: "experience", points: 75 },
+      { id: "c_xp2", title: "Math expert", category: "experience", points: 200 },
+    ];
+    const students = [
+      {
+        id: "stu_victor",
+        name: "Víctor",
+        cards: [
+          {
+            id: "owned_xp1",
+            cardId: "c_xp1",
+            title: "Math knower",
+            grantedAt: sameIso,
+            autoFrom: { type: "streakMax", streakId: "xp_unlock" },
+          },
+          {
+            id: "owned_xp2",
+            cardId: "c_xp2",
+            title: "Math expert",
+            grantedAt: sameIso,
+            autoFrom: { type: "streakMax", streakId: "xp_unlock" },
+          },
+        ],
+        rewardsHistory: [
+          {
+            id: "h1",
+            type: "individual",
+            cardId: "c_rew",
+            title: "Collector",
+            cost: 100,
+            date: sameIso,
+          },
+        ],
+      },
+    ];
+
+    const res = buildNoticeBoardData({ students, cards, streakConfigs: [], now });
+    expect(res.todayItems.map((item) => [item.type, item.cardTitle || item.rewardTitle])).toEqual([
+      ["experienceCard", "Math expert"],
+      ["experienceCard", "Math knower"],
+      ["rewardRedeemed", "Collector"],
+    ]);
+  });
 });
+

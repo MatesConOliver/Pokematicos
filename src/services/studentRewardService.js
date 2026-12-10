@@ -172,7 +172,8 @@ export async function redeemIndividual({
 
   try {
     const studentRef = doc(db, `classes/${classId}/students/${studentId}`);
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
     const oldXp = Number(s.xp || 0);
     const newXp = oldXp + cost;
 
@@ -202,14 +203,17 @@ export async function redeemIndividual({
       }
     }
 
-    const unlockedXpCards = getNewExperienceCards(newCards, newXp, cards);
-    unlockedXpCards.forEach((c) => {
+    const unlockedXpCards = getNewExperienceCards(newCards, newXp, cards)
+      .slice()
+      .sort((a, b) => Number(a.points ?? 0) - Number(b.points ?? 0));
+    unlockedXpCards.forEach((c, idx) => {
       pushOwnedCard({
         cardsArr: newCards,
         cardId: c.id,
         cardData: c,
         pointsGranted: 0,
         streakId: "xp_unlock",
+        grantedAt: new Date(Math.max(Date.now(), nowMs + 1 + idx)).toISOString(),
       });
     });
 
@@ -320,7 +324,8 @@ export async function redeemGroup({
 
   try {
     const batch = writeBatch(db);
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
     const contributors = participants.map(([sid, share]) => {
       const sName = students.find((s) => s.id === sid)?.name || "Unknown";
       return { name: sName, cost: Number(share) };
@@ -364,16 +369,19 @@ export async function redeemGroup({
         }
       }
 
-      const unlockedXpCards = getNewExperienceCards(newCards, newXp, cards);
+      const unlockedXpCards = getNewExperienceCards(newCards, newXp, cards)
+        .slice()
+        .sort((a, b) => Number(a.points ?? 0) - Number(b.points ?? 0));
       if (unlockedXpCards.length > 0) anyoneLeveledUp = true;
 
-      unlockedXpCards.forEach((c) => {
+      unlockedXpCards.forEach((c, idx) => {
         pushOwnedCard({
           cardsArr: newCards,
           cardId: c.id,
           cardData: c,
           pointsGranted: 0,
           streakId: "xp_unlock",
+          grantedAt: new Date(Math.max(Date.now(), nowMs + 1 + idx)).toISOString(),
         });
       });
 

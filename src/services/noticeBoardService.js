@@ -593,9 +593,19 @@ export function buildNoticeBoardData({
     return String(a.id).localeCompare(String(b.id));
   });
 
-  // Sort unpinned newest first; keep top N (default 20)
+  // Sort unpinned newest first; keep top N (default 20).
+  // When two items share the exact same timestamp (e.g. a reward redemption and
+  // the Experience card it unlocked in the same millisecond), show the Experience
+  // card above ("after") the reward that triggered the XP calculation.
   rawItems.sort((a, b) => {
     if (b.timestamp !== a.timestamp) return b.timestamp - a.timestamp;
+    const aTieRank = a.type === "experienceCard" ? 0 : 1;
+    const bTieRank = b.type === "experienceCard" ? 0 : 1;
+    if (aTieRank !== bTieRank) return aTieRank - bTieRank;
+    if (a.type === "experienceCard" && b.type === "experienceCard") {
+      const xpDiff = Number(b.xp ?? 0) - Number(a.xp ?? 0);
+      if (xpDiff !== 0) return xpDiff;
+    }
     return String(a.id).localeCompare(String(b.id));
   });
 

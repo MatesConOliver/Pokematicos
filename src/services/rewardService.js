@@ -87,14 +87,14 @@ export async function grantStreakMaxRewardCards({
   return points;
 }
 
-export function pushOwnedCard({ cardsArr, cardId, cardData, pointsGranted, streakId }) {
+export function pushOwnedCard({ cardsArr, cardId, cardData, pointsGranted, streakId, grantedAt }) {
   cardsArr.push({
     id: uid("owned"),
     cardId,
     title: cardData.title || "",
     imageURL: cardData.imageURL || "",
     imageURL2: cardData.imageURL2 || "",
-    grantedAt: new Date().toISOString(),
+    grantedAt: grantedAt || new Date().toISOString(),
     pointsGranted: round2(pointsGranted || 0),
     autoFrom: { type: "streakMax", streakId },
   });

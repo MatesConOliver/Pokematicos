@@ -313,4 +313,71 @@ describe("studentRewardService negative balance support", () => {
     expect(batchUpdate.mock.calls[0][1].rewardsHistory[0].studentMessage).toBe("Bohemian Rhapsody");
     expect(batchUpdate.mock.calls[1][1].rewardsHistory[0].studentMessage).toBe("Bohemian Rhapsody");
   });
+
+  test("redeemIndividual stamps unlocked XP cards strictly after the reward history date in XP order", async () => {
+    const xpCards = [
+      { id: "rew_1", title: "Collector", category: "rewards", points: 100 },
+      { id: "xp_200", title: "Math expert", category: "experience", points: 200 },
+      { id: "xp_75", title: "Math knower", category: "experience", points: 75 },
+    ];
+    const xpRewards = [{ id: "rew_1", title: "Collector", cost: 200, cardId: null }];
+    const students = [
+      { id: "stu_1", name: "Víctor", currentPoints: 250, xp: 25, cards: [], rewardsHistory: [] },
+    ];
+
+    const ok = await redeemIndividual({
+      db: {},
+      classId: "class_1",
+      studentId: "stu_1",
+      rewardId: "rew_1",
+      rewards: xpRewards,
+      students,
+      cards: xpCards,
+      alertFn: jest.fn(),
+      confirmFn: jest.fn().mockResolvedValue(true),
+    });
+
+    expect(ok).toBe(true);
+    const [, payload] = updateDoc.mock.calls[0];
+    const rewardMs = Date.parse(payload.rewardsHistory[0].date);
+    const xp75 = payload.cards.find((c) => c.cardId === "xp_75");
+    const xp200 = payload.cards.find((c) => c.cardId === "xp_200");
+
+    expect(Date.parse(xp75.grantedAt)).toBeGreaterThan(rewardMs);
+    expect(Date.parse(xp200.grantedAt)).toBeGreaterThan(Date.parse(xp75.grantedAt));
+  });
+
+  test("redeemGroup stamps unlocked XP cards strictly after the group reward history date", async () => {
+    const batchUpdate = jest.fn();
+    const batchCommit = jest.fn().mockResolvedValue(undefined);
+    writeBatch.mockReturnValue({ update: batchUpdate, commit: batchCommit });
+
+    const xpCards = [
+      { id: "xp_50", title: "Math apprentice", category: "experience", points: 50 },
+    ];
+    const xpRewards = [{ id: "rew_1", title: "Team Reward", cost: 100, cardId: null }];
+    const students = [
+      { id: "stu_1", name: "Ana", currentPoints: 80, xp: 10, cards: [], rewardsHistory: [] },
+    ];
+
+    const ok = await redeemGroup({
+      db: {},
+      classId: "class_1",
+      rewardId: "rew_1",
+      participants: [["stu_1", 50]],
+      rewards: xpRewards,
+      students,
+      cards: xpCards,
+      alertFn: jest.fn(),
+      confirmFn: jest.fn().mockResolvedValue(true),
+    });
+
+    expect(ok).toBe(true);
+    const [, payload] = batchUpdate.mock.calls[0];
+    const rewardMs = Date.parse(payload.rewardsHistory[0].date);
+    const xp50 = payload.cards.find((c) => c.cardId === "xp_50");
+
+    expect(Date.parse(xp50.grantedAt)).toBeGreaterThan(rewardMs);
+  });
 });
+
