@@ -13,7 +13,12 @@ import { todayISODate } from "../utils/dateUtils";
 import { computeEffectiveMultiplier } from "../utils/floatWindowUtils";
 import { round2 } from "../utils/helpers";
 import { isCardUnlockedForStudent } from "./cardEvolutionService";
-import { applyComboCardGrants } from "./cardComboService";
+import {
+  applyComboCardGrants,
+  isComboCard,
+  isRewardComboUnlocked,
+  getComboPeriodShortLabel,
+} from "./cardComboService";
 
 export const MAX_REDEEM_MESSAGE_LENGTH = 300;
 
@@ -132,6 +137,13 @@ export async function redeemIndividual({
         ? alertFn("This reward grants an evolution card that is still locked for this student.")
         : undefined;
     }
+    if (linkedCard && isComboCard(linkedCard) && !isRewardComboUnlocked(s, linkedCard, { allCards: cards })) {
+      const periodLabel = getComboPeriodShortLabel(linkedCard.combo?.period).toLowerCase();
+      if (alertFn) {
+        alertFn(`This reward is locked until its ${periodLabel} combo "${linkedCard.title}" is completed.`);
+      }
+      return false;
+    }
   }
 
   const currentPoints = round2(Number(s.currentPoints || 0));
@@ -230,12 +242,17 @@ export async function redeemIndividual({
       student: s,
     });
 
-    await updateDoc(studentRef, {
+    const updatePayload = {
       currentPoints: comboRes.currentPoints,
       xp: newXp,
       rewardsHistory: [...(s.rewardsHistory || []), historyEntry],
       cards: newCards,
-    });
+    };
+    if (comboRes?.hasNewClaims) {
+      updatePayload.comboClaims = comboRes.comboClaims;
+    }
+
+    await updateDoc(studentRef, updatePayload);
 
     if (unlockedXpCards.length > 0 && alertFn) {
       alertFn({
@@ -243,9 +260,13 @@ export async function redeemIndividual({
         cards: unlockedXpCards,
       });
     }
-    if (comboRes.grantedComboCards.length > 0 && alertFn) {
+    if (comboRes.grantedComboCards?.length > 0 && alertFn) {
       const names = comboRes.grantedComboCards.map((c) => `"${c.title}"`).join(", ");
       alertFn(`⏱️ Combo unlocked: ${names}!`);
+    }
+    if (comboRes.unlockedComboRewards?.length > 0 && alertFn) {
+      const names = comboRes.unlockedComboRewards.map((c) => `"${c.title}"`).join(", ");
+      alertFn(`🔓 Reward unlocked via combo: ${names}!`);
     }
 
     return true;
@@ -285,6 +306,20 @@ export async function redeemGroup({
               `Cannot redeem: ${blockedNames.join(", ")} ${blockedNames.length === 1 ? "has" : "have"} not unlocked the evolution "${linkedCard.title}" yet.`
             )
           : undefined;
+      }
+      if (isComboCard(linkedCard)) {
+        const comboBlockedNames = participants
+          .map(([sid]) => students.find((s) => s.id === sid))
+          .filter((st) => st && !isRewardComboUnlocked(st, linkedCard, { allCards: cards }))
+          .map((st) => st.name);
+        if (comboBlockedNames.length > 0) {
+          if (alertFn) {
+            alertFn(
+              `Cannot redeem: ${comboBlockedNames.join(", ")} ${comboBlockedNames.length === 1 ? "has" : "have"} not unlocked the combo reward "${linkedCard.title}" for this period yet.`
+            );
+          }
+          return false;
+        }
       }
     }
   }
@@ -400,12 +435,16 @@ export async function redeemGroup({
         student: st,
       });
 
-      batch.update(studentRef, {
+      const batchPayload = {
         currentPoints: comboRes.currentPoints,
         xp: increment(costNum),
         rewardsHistory: nextHistory,
         cards: newCards,
-      });
+      };
+      if (comboRes?.hasNewClaims) {
+        batchPayload.comboClaims = comboRes.comboClaims;
+      }
+      batch.update(studentRef, batchPayload);
     }
 
     await batch.commit();

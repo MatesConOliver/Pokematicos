@@ -60,6 +60,8 @@ export default function CardCreateForm({
       setLinkedStreakIds([]);
       setStreakPick("");
       setStreakLookup("");
+    }
+    if (defaultCategory === "experience") {
       setIsCombo(false);
       setComboPeriod("week");
       setComboRepeatMode("per_period");
@@ -82,7 +84,7 @@ export default function CardCreateForm({
       return;
     }
 
-    if (category === "points" && isCombo) {
+    if (category !== "experience" && isCombo) {
       const validReqs = comboRequirements.filter((r) => Boolean(r.cardId));
       const hasEmptyRow = comboRequirements.some((r) => !r.cardId);
       if (validReqs.length === 0 || hasEmptyRow) {
@@ -98,7 +100,7 @@ export default function CardCreateForm({
       catalystCardId: catalystCardId || "",
     } : null;
 
-    const combo = category === "points" && isCombo ? {
+    const combo = category !== "experience" && isCombo ? {
       isCombo: true,
       period: comboPeriod,
       repeatMode: comboRepeatMode,
@@ -214,6 +216,8 @@ export default function CardCreateForm({
               setLinkedStreakIds([]);
               setStreakPick("");
               setStreakLookup("");
+            }
+            if (next === "experience") {
               setIsCombo(false);
             }
             if (next !== "rewards") {
@@ -456,7 +460,7 @@ export default function CardCreateForm({
       </div>
 
       {/* Temporal combo configuration */}
-      {category === "points" && (
+      {category !== "experience" && (
         <div
           style={{
             border: "1px solid #99f6e4",
@@ -484,7 +488,11 @@ export default function CardCreateForm({
               onChange={(e) => setIsCombo(e.target.checked)}
               style={{ width: 16, height: 16, accentColor: "#0d9488" }}
             />
-            ⏱️ Is this a temporal combo card? (auto-awarded)
+            {category === "rewards"
+              ? "⏱️ Is this a temporal combo unlock? (unlocks reward in shop)"
+              : category === "extra"
+              ? "⏱️ Is this a surprise temporal combo card? (auto-awarded, hidden)"
+              : "⏱️ Is this a temporal combo card? (auto-awarded)"}
           </label>
 
           {isCombo && (
@@ -557,17 +565,22 @@ export default function CardCreateForm({
                         }}
                       >
                         <option value="">Select required card...</option>
-                        {cards
-                          .filter((c) => (c.category || "points") !== "rewards")
-                          .map((c) => {
-                            const cat = c.category || "points";
-                            const suffix = cat === "points" ? `${c.points || 0} pts` : cat;
-                            return (
-                              <option key={c.id} value={c.id}>
-                                {c.title} ({suffix})
-                              </option>
-                            );
-                          })}
+                        {cards.map((c) => {
+                          const cat = c.category || "points";
+                          const suffix =
+                            cat === "points"
+                              ? `${c.points || 0} pts`
+                              : cat === "rewards"
+                              ? `reward · ${c.points || 0} pts`
+                              : cat === "experience"
+                              ? `experience · ${c.points || 0} XP`
+                              : cat;
+                          return (
+                            <option key={c.id} value={c.id}>
+                              {c.title} ({suffix})
+                            </option>
+                          );
+                        })}
                       </select>
 
                       <input
@@ -620,7 +633,11 @@ export default function CardCreateForm({
               </div>
 
               <div style={{ fontSize: 11, color: "#0f766e" }}>
-                💡 Awarded automatically (with student multiplier applied to points) when the requirements are met in the same natural period. Students cannot request combo cards manually.
+                {category === "rewards"
+                  ? "💡 Unlocks this reward in the shop during the period when requirements are met (still costs its points to redeem). Visible in students' combo tracker."
+                  : category === "extra"
+                  ? "💡 Surprise combo: awarded automatically with 0 points when requirements are met. Hidden from students' combo tracker until earned."
+                  : "💡 Awarded automatically (with student multiplier applied to points) when the requirements are met in the same natural period. Students cannot request combo cards manually."}
               </div>
             </div>
           )}

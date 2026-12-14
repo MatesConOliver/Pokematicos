@@ -321,5 +321,76 @@ describe("cardEvolutionService", () => {
       expect(updatePayload.cards).toHaveLength(3);
       expect(updatePayload.cards.some((c) => c.cardId === "card_raichu_combo")).toBe(true);
     });
+
+    test("consumes an extra combo catalyst without re-triggering the same extra combo when recorded in comboClaims", async () => {
+      const nowIso = new Date().toISOString();
+      const { getNaturalPeriodKey } = await import("./cardComboService");
+      const periodKey = getNaturalPeriodKey("week", new Date());
+      const baseCard = { id: "card_pikachu", title: "Pikachu", category: "points", points: 2 };
+      const extraCatalyst = {
+        id: "item_stone",
+        title: "Thunder Stone",
+        category: "extra",
+        points: 0,
+        combo: {
+          isCombo: true,
+          period: "week",
+          repeatMode: "per_period",
+          requirements: [{ cardId: "card_pikachu", count: 2 }],
+        },
+      };
+      const evoCardData = {
+        title: "Raichu",
+        category: "points",
+        points: 10,
+        evolution: {
+          isEvolution: true,
+          baseCardId: "card_pikachu",
+          requiredCopies: 2,
+          catalystCardId: "item_stone",
+        },
+      };
+      const studentData = {
+        currentPoints: 10,
+        multiplier: 1,
+        cards: [
+          { id: "o1", cardId: "card_pikachu", grantedAt: nowIso },
+          { id: "o2", cardId: "card_pikachu", grantedAt: nowIso },
+          { id: "c1", cardId: "item_stone", grantedAt: nowIso },
+        ],
+        unlockedEvolutionIds: [],
+        comboClaims: {
+          item_stone: { everClaimed: true, lastPeriodKey: periodKey, periodKeys: [periodKey] },
+        },
+        rewardsHistory: [],
+      };
+
+      doc.mockImplementation((_db, path) => ({ path }));
+      const txUpdate = jest.fn();
+      runTransaction.mockImplementation(async (_db, fn) =>
+        fn({
+          get: jest.fn(async (ref) => {
+            if (ref.path.includes("/students/")) {
+              return { exists: () => true, id: "stu_1", data: () => studentData };
+            }
+            return { exists: () => true, id: "card_raichu", data: () => evoCardData };
+          }),
+          update: txUpdate,
+        })
+      );
+
+      const res = await executeEvolution({
+        db: {},
+        classId: "class_1",
+        studentId: "stu_1",
+        evolutionCardId: "card_raichu",
+        allCards: [baseCard, extraCatalyst, { id: "card_raichu", ...evoCardData }],
+      });
+
+      expect(res.grantedComboCards).toEqual([]);
+      const updatePayload = txUpdate.mock.calls[0][1];
+      expect(updatePayload.cards).toHaveLength(2);
+      expect(updatePayload.cards.some((c) => c.cardId === "item_stone")).toBe(false);
+    });
   });
 });

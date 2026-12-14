@@ -29,7 +29,7 @@ import {
   incrementStreaksNoFloatWindows,
 } from "./streakService";
 import { isCardUnlockedForStudent } from "./cardEvolutionService";
-import { normalizeComboConfig, applyComboCardGrants } from "./cardComboService";
+import { normalizeComboConfig, applyComboCardGrants, isComboEligibleCategory } from "./cardComboService";
 
 export function normalizeRewardMessageConfig({
   category = "points",
@@ -161,7 +161,7 @@ export async function updateCard({
         category: nextCategory,
         excludeCardId: cardId,
       });
-    } else if (nextCategory !== "points") {
+    } else if (!isComboEligibleCategory(nextCategory)) {
       updatePayload.combo = null;
     }
 
@@ -457,6 +457,7 @@ export async function giveCardToStudent({
         cards: combinedCards,
         currentPoints: comboRes.currentPoints,
       };
+      if (comboRes?.hasNewClaims) payload.comboClaims = comboRes.comboClaims;
       if (nextStreaks) payload.streaks = nextStreaks;
 
       tx.update(studentRef, payload);
@@ -556,6 +557,7 @@ export async function giveCardToStudentsBulk({
         baseMultiplier,
         streaks: sdata.streaks || {},
         unlockedEvolutionIds: Array.isArray(sdata.unlockedEvolutionIds) ? sdata.unlockedEvolutionIds : [],
+        comboClaims: sdata.comboClaims && typeof sdata.comboClaims === "object" ? sdata.comboClaims : {},
         cardsArr,
         currentPoints,
         nextStreaks,
@@ -676,11 +678,15 @@ export async function giveCardToStudentsBulk({
         currentPoints: item.currentPoints,
         multiplier: postComboMult,
         allCards: cardLibrary,
-        student: { unlockedEvolutionIds: item.unlockedEvolutionIds },
+        student: {
+          unlockedEvolutionIds: item.unlockedEvolutionIds,
+          comboClaims: item.comboClaims,
+        },
       });
       item.currentPoints = comboRes.currentPoints;
 
       const payload = { cards: item.cardsArr, currentPoints: item.currentPoints };
+      if (comboRes?.hasNewClaims) payload.comboClaims = comboRes.comboClaims;
       if (item.nextStreaks) payload.streaks = item.nextStreaks;
 
       batch.update(item.studentRef, payload);

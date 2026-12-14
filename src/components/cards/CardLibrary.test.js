@@ -1,4 +1,6 @@
 import React from "react";
+import { createRoot } from "react-dom/client";
+import { act } from "react-dom/test-utils";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_LIBRARY_TAB, getVisibleLibraryTabs } from "./CardLibrary";
 import LibraryCardRow from "./LibraryCardRow";
@@ -8,6 +10,8 @@ import StudentHistoryModal from "../profile/StudentHistoryModal";
 import FeedbackDialog from "../common/FeedbackDialog";
 import CardCreateForm from "./CardCreateForm";
 import CardEditModal from "./CardEditModal";
+import ProfileModal from "../profile/ProfileModal";
+import { getNaturalPeriodKey } from "../../services/cardComboService";
 
 describe("CardLibrary visible tabs", () => {
   test("defaults to notices (News) tab for all modes", () => {
@@ -249,5 +253,203 @@ describe("Reward card optional message box UI and admin-only visibility", () => 
       />
     );
     expect(htmlPlain).not.toContain("<textarea");
+  });
+});
+
+describe("Rewards & Extra temporal combos UI", () => {
+  const baseCard = { id: "c_base", title: "Base Card", category: "points", points: 2 };
+  const rewardReq = { id: "c_rew_req", title: "Shop Ticket", category: "rewards", points: 10 };
+  const rewardCombo = {
+    id: "c_rew_combo",
+    title: "Combo Reward",
+    category: "rewards",
+    points: 15,
+    combo: {
+      isCombo: true,
+      period: "week",
+      repeatMode: "per_period",
+      requirements: [{ cardId: "c_rew_req", count: 1 }],
+    },
+  };
+  const extraCombo = {
+    id: "c_extra_combo",
+    title: "Hidden Extra",
+    category: "extra",
+    points: 0,
+    combo: {
+      isCombo: true,
+      period: "week",
+      repeatMode: "once",
+      requirements: [{ cardId: "c_base", count: 1 }],
+    },
+  };
+
+  test("CardCreateForm and CardEditModal allow temporal combos on rewards/extra and allow rewards as required cards", () => {
+    const createRewardHtml = renderToStaticMarkup(
+      <CardCreateForm
+        defaultCategory="rewards"
+        cards={[baseCard, rewardReq]}
+        onCreate={() => {}}
+      />
+    );
+    expect(createRewardHtml).toContain("Is this a temporal combo unlock?");
+
+    const createExtraHtml = renderToStaticMarkup(
+      <CardCreateForm
+        defaultCategory="extra"
+        cards={[baseCard, rewardReq]}
+        onCreate={() => {}}
+      />
+    );
+    expect(createExtraHtml).toContain("Is this a surprise temporal combo card?");
+
+    const createXpHtml = renderToStaticMarkup(
+      <CardCreateForm
+        defaultCategory="experience"
+        cards={[baseCard, rewardReq]}
+        onCreate={() => {}}
+      />
+    );
+    expect(createXpHtml).not.toContain("temporal combo");
+
+    const editRewardComboHtml = renderToStaticMarkup(
+      <CardEditModal
+        card={rewardCombo}
+        cards={[baseCard, rewardReq, rewardCombo]}
+        onClose={() => {}}
+        onSave={() => {}}
+      />
+    );
+    expect(editRewardComboHtml).toContain("Shop Ticket (reward · 10 pts)");
+    expect(editRewardComboHtml).toContain("Unlocks this reward in the shop during the period");
+  });
+
+  test("StudentHistoryModal displays ⏱️ Combo without +0 pts for zero-point extra combos", () => {
+    const nowIso = new Date().toISOString();
+    const student = {
+      id: "stu_1",
+      name: "Ana",
+      currentPoints: 10,
+      xp: 0,
+      cards: [
+        {
+          id: "owned_extra",
+          cardId: "c_extra_combo",
+          title: "Hidden Extra",
+          grantedAt: nowIso,
+          pointsGranted: 0,
+          autoFrom: { type: "combo", comboCardId: "c_extra_combo", period: "week", periodKey: "W:2026-12-14" },
+        },
+      ],
+      rewardsHistory: [],
+    };
+
+    const html = renderToStaticMarkup(
+      <StudentHistoryModal
+        mode="guest"
+        student={student}
+        allCards={[extraCombo]}
+        onClose={() => {}}
+      />
+    );
+
+    expect(html).toContain("Hidden Extra");
+    expect(html).toContain("⏱️ Combo");
+    expect(html).not.toContain("+0 pts");
+  });
+
+  test("ProfileModal shows rewards combos in Cartas especiales, hides extra combos, and locks/unlocks reward in Rewards tab", async () => {
+    const prevActEnv = global.IS_REACT_ACT_ENVIRONMENT;
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const allCards = [baseCard, rewardReq, rewardCombo, extraCombo];
+    const rewards = [
+      { id: rewardCombo.id, title: rewardCombo.title, cost: 15, cardId: rewardCombo.id },
+    ];
+    const baseStudent = {
+      id: "stu_1",
+      name: "Ana",
+      currentPoints: 30,
+      xp: 0,
+      cards: [],
+      rewardsHistory: [],
+      comboClaims: {},
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <ProfileModal
+            mode="guest"
+            student={baseStudent}
+            allCards={allCards}
+            rewards={rewards}
+            onClose={() => {}}
+            onRedeemReward={jest.fn()}
+          />
+        );
+      });
+
+      const specialBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent.includes("Cartas especiales")
+      );
+      expect(specialBtn).toBeTruthy();
+
+      await act(async () => {
+        specialBtn.click();
+      });
+
+      expect(container.textContent).toContain("Combo Reward");
+      expect(container.textContent).toContain("🎁 Unlocks reward (15 pts)");
+      expect(container.textContent).not.toContain("Hidden Extra");
+      expect(container.textContent).not.toContain("+0 pts");
+
+      const rewardsBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent.includes("Rewards")
+      );
+      await act(async () => {
+        rewardsBtn.click();
+      });
+
+      expect(container.textContent).toContain("Locked · Complete weekly combo");
+
+      const periodKey = getNaturalPeriodKey("week", new Date());
+      const unlockedStudent = {
+        ...baseStudent,
+        comboClaims: {
+          [rewardCombo.id]: { everClaimed: true, lastPeriodKey: periodKey, periodKeys: [periodKey] },
+        },
+      };
+      const onRedeem = jest.fn();
+
+      await act(async () => {
+        root.render(
+          <ProfileModal
+            mode="guest"
+            student={unlockedStudent}
+            allCards={allCards}
+            rewards={rewards}
+            onClose={() => {}}
+            onRedeemReward={onRedeem}
+          />
+        );
+      });
+
+      expect(container.textContent).toContain("Unlocked via combo");
+      const redeemBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent.includes("Redeem for 15 pts")
+      );
+      expect(redeemBtn).toBeTruthy();
+      expect(redeemBtn.disabled).toBe(false);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+      global.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
   });
 });

@@ -1,9 +1,10 @@
 /**
  * Service for Temporal Combo Cards in Pokemáticos.
  *
- * Combo cards live in the "points" category and are automatically awarded
- * (along with multiplied points) when a student acquires the configured
- * cards within the same natural calendar period (day, week, or month).
+ * Combo cards can live in the "points", "rewards", or "extra" categories:
+ * - "points": automatically awarded (along with multiplied points) when requirements are met.
+ * - "rewards": unlocks the reward in the shop during the configured period (or permanently for "once").
+ * - "extra": surprise auto-grant with 0 points (hidden from students' combo tracker until earned).
  */
 
 import { parseTimestampWithPrecision } from "../utils/dateUtils";
@@ -12,6 +13,11 @@ import { isEvolutionCard, isCardUnlockedForStudent } from "./cardEvolutionServic
 
 export const VALID_COMBO_PERIODS = ["day", "week", "month"];
 export const VALID_COMBO_REPEAT_MODES = ["per_period", "once"];
+export const COMBO_ELIGIBLE_CATEGORIES = ["points", "rewards", "extra"];
+
+export function isComboEligibleCategory(category = "points") {
+  return COMBO_ELIGIBLE_CATEGORIES.includes(category || "points");
+}
 
 function toLocalDate(value) {
   if (value instanceof Date) {
@@ -72,7 +78,7 @@ export function normalizeComboConfig(
   combo,
   { category = "points", excludeCardId = null } = {}
 ) {
-  if ((category || "points") !== "points") return null;
+  if (!isComboEligibleCategory(category)) return null;
   if (!combo || !combo.isCombo) return null;
 
   const period = VALID_COMBO_PERIODS.includes(combo.period) ? combo.period : "week";
@@ -105,17 +111,41 @@ export function normalizeComboConfig(
 }
 
 /**
- * Returns true if the card is an active points-category temporal combo card.
+ * Returns true if the card is an active temporal combo card ("points", "rewards", or "extra").
  */
 export function isComboCard(card) {
   return Boolean(
     card &&
-      (card.category || "points") === "points" &&
+      isComboEligibleCategory(card.category || "points") &&
       card.combo &&
       card.combo.isCombo &&
       Array.isArray(card.combo.requirements) &&
       card.combo.requirements.length > 0
   );
+}
+
+/**
+ * Returns true if the combo card should be visible/trackable by students ("points" and "rewards").
+ * "extra" combos remain hidden surprises until earned.
+ */
+export function isTrackableComboCard(card) {
+  return isComboCard(card) && (card.category || "points") !== "extra";
+}
+
+function cloneComboClaims(rawClaims) {
+  if (!rawClaims || typeof rawClaims !== "object" || Array.isArray(rawClaims)) {
+    return {};
+  }
+  const copy = {};
+  for (const [k, v] of Object.entries(rawClaims)) {
+    if (v && typeof v === "object") {
+      copy[k] = {
+        ...v,
+        ...(Array.isArray(v.periodKeys) ? { periodKeys: [...v.periodKeys] } : {}),
+      };
+    }
+  }
+  return copy;
 }
 
 /**
@@ -159,18 +189,44 @@ export function evaluateComboProgress({
     : "per_period";
   const periodKey = getNaturalPeriodKey(period, now);
   const ownedCards = Array.isArray(student?.cards) ? student.cards : [];
+  const comboCategory = comboCard.category || "points";
+  const isRewardCombo = comboCategory === "rewards";
 
   const countsThisPeriod = new Map();
   let isClaimedThisPeriod = false;
   let isClaimedEver = false;
 
+  // Persistent claim/unlock record (survives card consumption like evolution catalysts & works for unlock-only rewards)
+  const claimRecord = student?.comboClaims?.[comboCard.id];
+  if (claimRecord && typeof claimRecord === "object") {
+    const hasEverFlag = Boolean(
+      claimRecord.everClaimed ||
+        claimRecord.claimedAt ||
+        claimRecord.unlockedAt ||
+        claimRecord.lastPeriodKey ||
+        (Array.isArray(claimRecord.periodKeys) && claimRecord.periodKeys.length > 0)
+    );
+    if (hasEverFlag) {
+      isClaimedEver = true;
+    }
+    if (
+      claimRecord.lastPeriodKey === periodKey ||
+      (Array.isArray(claimRecord.periodKeys) && claimRecord.periodKeys.includes(periodKey))
+    ) {
+      isClaimedThisPeriod = true;
+    }
+  }
+
   for (const owned of ownedCards) {
     if (!owned || typeof owned !== "object") continue;
 
-    if (
-      owned.cardId === comboCard.id ||
-      (owned.autoFrom?.type === "combo" && owned.autoFrom?.comboCardId === comboCard.id)
-    ) {
+    const isAutoComboMatch =
+      owned.autoFrom?.type === "combo" && owned.autoFrom?.comboCardId === comboCard.id;
+    // For rewards combos, only persistent comboClaims or autoFrom.type === "combo" count as unlocking the combo
+    // (a redeemed reward card in student.cards is the result of spending points, not the combo trigger).
+    const isLegacyDirectMatch = !isRewardCombo && owned.cardId === comboCard.id;
+
+    if (isAutoComboMatch || isLegacyDirectMatch) {
       isClaimedEver = true;
     }
 
@@ -178,10 +234,8 @@ export function evaluateComboProgress({
     const ownedPeriodKey = ts ? getNaturalPeriodKey(period, ts) : "";
 
     if (
-      (owned.autoFrom?.type === "combo" &&
-        owned.autoFrom?.comboCardId === comboCard.id &&
-        owned.autoFrom?.periodKey === periodKey) ||
-      (owned.cardId === comboCard.id && ownedPeriodKey === periodKey)
+      (isAutoComboMatch && owned.autoFrom?.periodKey === periodKey) ||
+      (isLegacyDirectMatch && ownedPeriodKey === periodKey)
     ) {
       isClaimedThisPeriod = true;
     }
@@ -241,12 +295,36 @@ export function evaluateComboProgress({
 }
 
 /**
+ * Returns true if a card is NOT a combo-gated reward, OR if its combo is unlocked for the student
+ * (permanently for "once", or during the current natural period for "per_period").
+ */
+export function isRewardComboUnlocked(
+  student,
+  card,
+  { allCards = [], now = new Date() } = {}
+) {
+  if (!card || (card.category || "points") !== "rewards" || !isComboCard(card)) {
+    return true;
+  }
+  if (!student) return false;
+  const progress = evaluateComboProgress({
+    student,
+    comboCard: card,
+    allCards,
+    now,
+  });
+  return Boolean(progress.isAlreadyClaimed);
+}
+
+/**
  * Evaluates all combo cards in `allCards` against `cardsArr` (which should already
- * contain any newly acquired cards) and appends any newly completed combo cards
- * along with multiplied points.
+ * contain any newly acquired cards) and applies combo outcomes:
+ * - "points": appends owned card to `cardsArr` + adds multiplied points + records `comboClaims`
+ * - "extra": appends owned card to `cardsArr` with 0 points + records `comboClaims`
+ * - "rewards": unlocks the reward in `comboClaims` without pushing to `cardsArr` or awarding points
  *
  * Mutates `cardsArr` in place (matching `grantStreakMaxRewardCards`) and returns
- * `{ currentPoints, grantedComboCards }`.
+ * `{ currentPoints, grantedComboCards, unlockedComboRewards, comboClaims, hasNewClaims }`.
  */
 export function applyComboCardGrants({
   cardsArr,
@@ -258,16 +336,23 @@ export function applyComboCardGrants({
 } = {}) {
   const safeCardsArr = Array.isArray(cardsArr) ? cardsArr : [];
   const comboCards = (Array.isArray(allCards) ? allCards : []).filter((c) => isComboCard(c));
+  const nextComboClaims = cloneComboClaims(student?.comboClaims);
 
   if (comboCards.length === 0) {
     return {
       currentPoints: round2(Number(currentPoints || 0)),
       grantedComboCards: [],
+      unlockedComboRewards: [],
+      comboClaims: nextComboClaims,
+      hasNewClaims: false,
     };
   }
 
   let nextPoints = round2(Number(currentPoints || 0));
   const grantedComboCards = [];
+  const unlockedComboRewards = [];
+  let hasNewClaims = false;
+
   const unlockedEvolutionIds = Array.isArray(student?.unlockedEvolutionIds)
     ? student.unlockedEvolutionIds
     : [];
@@ -280,14 +365,16 @@ export function applyComboCardGrants({
     let grantedInPass = false;
 
     for (const comboCard of comboCards) {
-      if (
-        !isCardUnlockedForStudent({ unlockedEvolutionIds }, comboCard)
-      ) {
+      if (!isCardUnlockedForStudent({ unlockedEvolutionIds }, comboCard)) {
         continue;
       }
 
       const progress = evaluateComboProgress({
-        student: { cards: safeCardsArr, unlockedEvolutionIds },
+        student: {
+          cards: safeCardsArr,
+          unlockedEvolutionIds,
+          comboClaims: nextComboClaims,
+        },
         comboCard,
         allCards,
         now,
@@ -295,8 +382,39 @@ export function applyComboCardGrants({
 
       if (!progress.canTriggerNow) continue;
 
-      const basePts = Number(comboCard.points || 0);
-      const effectivePts = round2(basePts * Number(multiplier ?? 1));
+      const category = comboCard.category || "points";
+      const prevClaim = nextComboClaims[comboCard.id] || {};
+      const prevKeys = Array.isArray(prevClaim.periodKeys) ? prevClaim.periodKeys : [];
+      const mergedKeys = prevKeys.includes(progress.periodKey)
+        ? prevKeys
+        : [...prevKeys, progress.periodKey].slice(-50);
+
+      nextComboClaims[comboCard.id] = {
+        everClaimed: true,
+        lastPeriodKey: progress.periodKey,
+        period: progress.period,
+        repeatMode: progress.repeatMode,
+        claimedAt: nowIso,
+        periodKeys: mergedKeys,
+      };
+      hasNewClaims = true;
+
+      if (category === "rewards") {
+        unlockedComboRewards.push({
+          cardId: comboCard.id,
+          title: comboCard.title || "",
+          cost: Number(comboCard.points || 0),
+          period: progress.period,
+          periodKey: progress.periodKey,
+          repeatMode: progress.repeatMode,
+        });
+        grantedInPass = true;
+        continue;
+      }
+
+      const isExtra = category === "extra";
+      const basePts = isExtra ? 0 : Number(comboCard.points || 0);
+      const effectivePts = isExtra ? 0 : round2(basePts * Number(multiplier ?? 1));
 
       safeCardsArr.push({
         id: uid("owned"),
@@ -318,6 +436,7 @@ export function applyComboCardGrants({
       grantedComboCards.push({
         cardId: comboCard.id,
         title: comboCard.title || "",
+        category,
         pointsGranted: effectivePts,
         period: progress.period,
         periodKey: progress.periodKey,
@@ -331,5 +450,8 @@ export function applyComboCardGrants({
   return {
     currentPoints: nextPoints,
     grantedComboCards,
+    unlockedComboRewards,
+    comboClaims: nextComboClaims,
+    hasNewClaims,
   };
 }

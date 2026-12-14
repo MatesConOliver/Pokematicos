@@ -24,7 +24,7 @@ service cloud.firestore {
 
     function isStudentRedeemingReward() {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
-      return changed.hasOnly(['currentPoints', 'xp', 'rewardsHistory', 'cards'])
+      return changed.hasOnly(['currentPoints', 'xp', 'rewardsHistory', 'cards', 'comboClaims'])
         && (
           !changed.hasAny(['currentPoints'])
           || (

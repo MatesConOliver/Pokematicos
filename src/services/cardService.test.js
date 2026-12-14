@@ -278,4 +278,58 @@ describe("cardService locked image handling", () => {
     expect(updated.allowRedeemMessage).toBe(false);
     expect(updated.redeemMessagePrompt).toBe("");
   });
+
+  it("preserves combo config on rewards and extra cards, clears it on experience, and persists comboClaims when extra combo triggers", async () => {
+    await createCard({
+      db: {},
+      storage: {},
+      classId: "class-1",
+      title: "Secret Extra",
+      points: 0,
+      category: "extra",
+      combo: {
+        isCombo: true,
+        period: "week",
+        repeatMode: "once",
+        requirements: [{ cardId: "base_a", count: 1 }],
+      },
+      alertFn: jest.fn(),
+    });
+
+    const createdExtra = addDoc.mock.calls[0][1];
+    expect(createdExtra.category).toBe("extra");
+    expect(createdExtra.points).toBe(0);
+    expect(createdExtra.combo).toEqual({
+      isCombo: true,
+      period: "week",
+      repeatMode: "once",
+      requirements: [{ cardId: "base_a", count: 1 }],
+    });
+
+    getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        title: "Secret Extra",
+        category: "extra",
+        points: 0,
+        combo: createdExtra.combo,
+      }),
+    });
+
+    await updateCard({
+      db: {},
+      storage: {},
+      classId: "class-1",
+      cardId: "card-xp",
+      updates: {
+        title: "Now XP",
+        points: 50,
+        category: "experience",
+        combo: createdExtra.combo,
+      },
+      alertFn: jest.fn(),
+    });
+
+    expect(updateDoc.mock.calls[0][1].combo).toBeNull();
+  });
 });

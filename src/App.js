@@ -1053,9 +1053,15 @@ export default function App() {
 
         if (result.grantedComboCards && result.grantedComboCards.length > 0) {
           const comboSummary = result.grantedComboCards
-            .map((g) => `${g.title} (+${g.pointsGranted} pts)`)
+            .map((g) =>
+              Number(g.pointsGranted || 0) !== 0 ? `${g.title} (+${g.pointsGranted} pts)` : g.title
+            )
             .join(", ");
           notify(`⏱️ Combo triggered on unlock: ${comboSummary}!`);
+        }
+        if (result.unlockedComboRewards && result.unlockedComboRewards.length > 0) {
+          const rewardSummary = result.unlockedComboRewards.map((r) => `"${r.title}"`).join(", ");
+          notify(`🔓 Reward unlocked via combo: ${rewardSummary}!`);
         }
       },
     });

@@ -179,8 +179,11 @@ export default function LibraryCardRow({
                 fontWeight: 700,
               }}
             >
-              ⏱️ Combo · {getComboPeriodShortLabel(c.combo?.period)}
-              {isComboClaimed ? " ✓" : ""}
+              {(c.category || "points") === "rewards"
+                ? `⏱️ Combo unlock · ${getComboPeriodShortLabel(c.combo?.period)}${isComboClaimed ? " 🔓" : ""}`
+                : (c.category || "points") === "extra"
+                ? `⏱️ Surprise combo · ${getComboPeriodShortLabel(c.combo?.period)}${isComboClaimed ? " ✓" : ""}`
+                : `⏱️ Combo · ${getComboPeriodShortLabel(c.combo?.period)}${isComboClaimed ? " ✓" : ""}`}
             </span>
           )}
           {hasChildEvolutions && (

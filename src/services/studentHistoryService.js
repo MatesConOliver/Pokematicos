@@ -88,12 +88,14 @@ export function buildStudentHistoryEntries({
         "Combo Card";
       const timestampValue = owned.grantedAt ?? owned.obtainedAt ?? owned.date ?? null;
 
+      const isExtraMeta = (cardMeta?.category || "points") === "extra";
+
       autoCardEntries.push({
         id: `combo_${owned.id || owned.cardId || idx}`,
         type: "combo",
         cardId: owned.cardId || null,
         title,
-        pointsAwarded: Number(owned.pointsGranted ?? cardMeta?.points ?? 0),
+        pointsAwarded: isExtraMeta ? 0 : Number(owned.pointsGranted ?? cardMeta?.points ?? 0),
         period: owned.autoFrom?.period || cardMeta?.combo?.period || "week",
         date: timestampValue,
         grantedAt: timestampValue,

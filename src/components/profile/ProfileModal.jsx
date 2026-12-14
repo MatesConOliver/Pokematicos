@@ -12,8 +12,11 @@ import {
 } from "../../services/cardEvolutionService";
 import {
   isComboCard,
+  isTrackableComboCard,
+  isRewardComboUnlocked,
   evaluateComboProgress,
   getComboPeriodLabel,
+  getComboPeriodShortLabel,
 } from "../../services/cardComboService";
 
 export default function ProfileModal({
@@ -100,8 +103,8 @@ export default function ProfileModal({
   );
 
   const comboCards = useMemo(
-    () => pointsLibraryCards.filter((c) => isComboCard(c)),
-    [pointsLibraryCards]
+    () => (allCards || []).filter((c) => isTrackableComboCard(c)),
+    [allCards]
   );
 
   const hasSpecialCards = evolutionCards.length > 0 || comboCards.length > 0;
@@ -836,7 +839,11 @@ export default function ProfileModal({
                     const missingPoints = round2(cost - currentPoints);
                     const linkedCard = r.cardId ? cardsMap.get(r.cardId) : null;
                     const evoUnlocked = !linkedCard || isCardUnlockedForStudent(student, linkedCard);
-                    const cardImg = getCardDisplayImage(linkedCard, displayFlagValue, !evoUnlocked);
+                    const isComboReward = Boolean(linkedCard && isComboCard(linkedCard));
+                    const comboUnlocked =
+                      !isComboReward || isRewardComboUnlocked(student, linkedCard, { allCards });
+                    const isRewardLocked = !evoUnlocked || !comboUnlocked;
+                    const cardImg = getCardDisplayImage(linkedCard, displayFlagValue, isRewardLocked);
                     const desc = evoUnlocked ? (linkedCard?.description || r.description || "") : "";
 
                     return (
@@ -852,7 +859,7 @@ export default function ProfileModal({
                           flexDirection: "column",
                           justifyContent: "space-between",
                           gap: 10,
-                          opacity: evoUnlocked ? 1 : 0.72,
+                          opacity: isRewardLocked ? 0.72 : 1,
                         }}
                       >
                         <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
@@ -878,13 +885,13 @@ export default function ProfileModal({
                                   width: "100%",
                                   height: "100%",
                                   objectFit: "cover",
-                                  filter: evoUnlocked ? "none" : "grayscale(0.7)",
+                                  filter: isRewardLocked ? "grayscale(0.7)" : "none",
                                 }}
                               />
                             ) : (
                               <span style={{ fontSize: 28 }}>🎁</span>
                             )}
-                            {!evoUnlocked && (
+                            {isRewardLocked && (
                               <div
                                 style={{
                                   position: "absolute",
@@ -904,7 +911,7 @@ export default function ProfileModal({
                             <div style={{ fontWeight: 800, fontSize: 14, color: "#111827", lineHeight: "1.2em" }}>
                               {r.title}
                             </div>
-                            <div style={{ marginTop: 4 }}>
+                            <div style={{ marginTop: 4, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                               <span
                                 className="pill"
                                 style={{
@@ -916,6 +923,22 @@ export default function ProfileModal({
                               >
                                 {cost} pts
                               </span>
+                              {isComboReward && (
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    padding: "2px 6px",
+                                    borderRadius: 999,
+                                    background: comboUnlocked ? "#dcfce7" : "#ccfbf1",
+                                    color: comboUnlocked ? "#166534" : "#0f766e",
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {comboUnlocked
+                                    ? "🔓 Unlocked via combo"
+                                    : `⏱️ ${getComboPeriodShortLabel(linkedCard.combo?.period)} combo unlock`}
+                                </span>
+                              )}
                             </div>
                             {desc && (
                               <div
@@ -950,6 +973,24 @@ export default function ProfileModal({
                               }}
                             >
                               🔒 Evolution locked
+                            </button>
+                          ) : !comboUnlocked ? (
+                            <button
+                              type="button"
+                              className="btn"
+                              disabled
+                              style={{
+                                width: "100%",
+                                padding: "8px 12px",
+                                fontSize: 12,
+                                fontWeight: 700,
+                                background: "#f0fdfa",
+                                color: "#0f766e",
+                                borderColor: "#99f6e4",
+                                cursor: "not-allowed",
+                              }}
+                            >
+                              ⏱️ Locked · Complete {getComboPeriodShortLabel(linkedCard.combo?.period).toLowerCase()} combo
                             </button>
                           ) : insufficientPoints ? (
                             <button
@@ -1020,15 +1061,16 @@ export default function ProfileModal({
                       ⏱️ Temporal Combos
                     </div>
                     <div className="muted" style={{ fontSize: 12 }}>
-                      Collect all required cards within the same natural period to earn the combo card automatically
+                      Collect all required cards within the same natural period to earn combo cards or unlock rewards automatically
                       {effectiveMultiplier !== 1
-                        ? ` (your x${effectiveMultiplier} multiplier applies to the points reward).`
+                        ? ` (your x${effectiveMultiplier} multiplier applies to points combos).`
                         : "."}
                     </div>
                   </div>
 
                   <div style={{ display: "grid", gap: 12 }}>
                     {comboProgressList.map(({ comboCard, progress }) => {
+                      const isRewardCombo = (comboCard.category || "points") === "rewards";
                       const isLockedComboEvo = Boolean(progress.evolutionLocked);
                       const isThumbnailLocked = !progress.isAlreadyClaimed || isLockedComboEvo;
                       const comboImg = getCardDisplayImage(
@@ -1115,21 +1157,36 @@ export default function ProfileModal({
                               >
                                 ⏱️ {getComboPeriodLabel(progress.period)}
                               </span>
-                              <span
-                                style={{
-                                  fontSize: 11,
-                                  padding: "2px 8px",
-                                  borderRadius: 999,
-                                  background: "#e0f2fe",
-                                  color: "#0369a1",
-                                  fontWeight: 700,
-                                }}
-                              >
-                                +{formatPoints(multipliedPts)} pts
-                                {effectiveMultiplier !== 1 && basePts > 0
-                                  ? ` (${formatPoints(basePts)} × ${effectiveMultiplier})`
-                                  : ""}
-                              </span>
+                              {isRewardCombo ? (
+                                <span
+                                  style={{
+                                    fontSize: 11,
+                                    padding: "2px 8px",
+                                    borderRadius: 999,
+                                    background: "#fef3c7",
+                                    color: "#92400e",
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  🎁 Unlocks reward ({formatPoints(basePts)} pts)
+                                </span>
+                              ) : basePts > 0 ? (
+                                <span
+                                  style={{
+                                    fontSize: 11,
+                                    padding: "2px 8px",
+                                    borderRadius: 999,
+                                    background: "#e0f2fe",
+                                    color: "#0369a1",
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  +{formatPoints(multipliedPts)} pts
+                                  {effectiveMultiplier !== 1
+                                    ? ` (${formatPoints(basePts)} × ${effectiveMultiplier})`
+                                    : ""}
+                                </span>
+                              ) : null}
                               {isLockedComboEvo && (
                                 <span
                                   style={{
@@ -1155,8 +1212,9 @@ export default function ProfileModal({
                                     fontWeight: 700,
                                   }}
                                 >
-                                  ✅ Earned
-                                  {progress.repeatMode === "once" ? " (One-time)" : " this period"}
+                                  {isRewardCombo
+                                    ? `🔓 Unlocked${progress.repeatMode === "once" ? " (One-time)" : " this period"}`
+                                    : `✅ Earned${progress.repeatMode === "once" ? " (One-time)" : " this period"}`}
                                 </span>
                               ) : (
                                 <span
@@ -1169,7 +1227,11 @@ export default function ProfileModal({
                                     fontWeight: 700,
                                   }}
                                 >
-                                  {progress.repeatMode === "once" ? "One-time" : "Repeatable"}
+                                  {isRewardCombo
+                                    ? `🔒 Unlocks in Rewards (${progress.repeatMode === "once" ? "One-time" : "Repeatable"})`
+                                    : progress.repeatMode === "once"
+                                    ? "One-time"
+                                    : "Repeatable"}
                                 </span>
                               )}
                             </div>

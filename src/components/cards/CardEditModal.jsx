@@ -31,7 +31,7 @@ export default function CardEditModal({
   // Temporal combo configuration
   const [isCombo, setIsCombo] = useState(() =>
     Boolean(
-      (card.category || "points") === "points" &&
+      (card.category || "points") !== "experience" &&
         card.combo?.isCombo &&
         Array.isArray(card.combo?.requirements) &&
         card.combo.requirements.length > 0
@@ -133,6 +133,8 @@ export default function CardEditModal({
                   setLinkedStreakIds([]);
                   setStreakPick("");
                   setStreakLookup("");
+                }
+                if (next === "experience") {
                   setIsCombo(false);
                 }
                 if (next !== "rewards") {
@@ -385,7 +387,7 @@ export default function CardEditModal({
           </div>
 
           {/* Temporal combo configuration */}
-          {category === "points" && (
+          {category !== "experience" && (
             <div
               style={{
                 border: "1px solid #99f6e4",
@@ -411,7 +413,11 @@ export default function CardEditModal({
                   onChange={(e) => setIsCombo(e.target.checked)}
                   style={{ width: 16, height: 16, accentColor: "#0d9488" }}
                 />
-                ⏱️ Is this a temporal combo card? (auto-awarded)
+                {category === "rewards"
+                  ? "⏱️ Is this a temporal combo unlock? (unlocks reward in shop)"
+                  : category === "extra"
+                  ? "⏱️ Is this a surprise temporal combo card? (auto-awarded, hidden)"
+                  : "⏱️ Is this a temporal combo card? (auto-awarded)"}
               </label>
 
               {isCombo && (
@@ -485,10 +491,17 @@ export default function CardEditModal({
                           >
                             <option value="">Select required card...</option>
                             {cards
-                              .filter((c) => c.id !== card.id && (c.category || "points") !== "rewards")
+                              .filter((c) => c.id !== card.id)
                               .map((c) => {
                                 const cat = c.category || "points";
-                                const suffix = cat === "points" ? `${c.points || 0} pts` : cat;
+                                const suffix =
+                                  cat === "points"
+                                    ? `${c.points || 0} pts`
+                                    : cat === "rewards"
+                                    ? `reward · ${c.points || 0} pts`
+                                    : cat === "experience"
+                                    ? `experience · ${c.points || 0} XP`
+                                    : cat;
                                 return (
                                   <option key={c.id} value={c.id}>
                                     {c.title} ({suffix})
@@ -547,7 +560,11 @@ export default function CardEditModal({
                   </div>
 
                   <div style={{ fontSize: 11, color: "#0f766e" }}>
-                    💡 Awarded automatically (with student multiplier applied to points) when the requirements are met in the same natural period. Students cannot request combo cards manually.
+                    {category === "rewards"
+                      ? "💡 Unlocks this reward in the shop during the period when requirements are met (still costs its points to redeem). Visible in students' combo tracker."
+                      : category === "extra"
+                      ? "💡 Surprise combo: awarded automatically with 0 points when requirements are met. Hidden from students' combo tracker until earned."
+                      : "💡 Awarded automatically (with student multiplier applied to points) when the requirements are met in the same natural period. Students cannot request combo cards manually."}
                   </div>
                 </div>
               )}
@@ -644,7 +661,7 @@ export default function CardEditModal({
                   return;
                 }
 
-                if (category === "points" && isCombo) {
+                if (category !== "experience" && isCombo) {
                   const validReqs = comboRequirements.filter((r) => Boolean(r.cardId));
                   const hasEmptyRow = comboRequirements.some((r) => !r.cardId);
                   if (validReqs.length === 0 || hasEmptyRow) {
@@ -660,7 +677,7 @@ export default function CardEditModal({
                   catalystCardId: catalystCardId || "",
                 } : null;
 
-                const combo = category === "points" && isCombo ? {
+                const combo = category !== "experience" && isCombo ? {
                   isCombo: true,
                   period: comboPeriod,
                   repeatMode: comboRepeatMode,

@@ -4,6 +4,11 @@ import { pickEditableFloatWindow } from "../../services/streakService";
 import { getCardDisplayImage } from "../../utils/cardImageUtils";
 import { round2, formatPoints } from "../../utils/helpers";
 import { isCardUnlockedForStudent } from "../../services/cardEvolutionService";
+import {
+  isComboCard,
+  isRewardComboUnlocked,
+  getComboPeriodShortLabel,
+} from "../../services/cardComboService";
 import { formatWeekdayMonthDay } from "../../utils/dateUtils";
 import {
   formatAutoResetLabel,
@@ -535,11 +540,27 @@ export default function ManageStudentModal({
                   style={{ padding: 8, borderRadius: 8, border: "1px solid #ddd", minWidth: 0, maxWidth: "100%", flex: "1 1 200px", boxSizing: "border-box" }}
                 >
                   <option value="">-- choose reward --</option>
-                  {rewards.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.title} (cost {r.cost})
-                    </option>
-                  ))}
+                  {rewards.map((r) => {
+                    const linkedCard = r.cardId ? cardsMap.get(r.cardId) : null;
+                    const evoLocked = Boolean(linkedCard && !isCardUnlockedForStudent(student, linkedCard));
+                    const comboLocked = Boolean(
+                      linkedCard &&
+                        isComboCard(linkedCard) &&
+                        !isRewardComboUnlocked(student, linkedCard, { allCards: cards })
+                    );
+                    const lockTag = evoLocked
+                      ? " · 🔒 Evolution locked"
+                      : comboLocked
+                      ? ` · 🔒 ${getComboPeriodShortLabel(linkedCard.combo?.period)} combo locked`
+                      : linkedCard && isComboCard(linkedCard)
+                      ? " · 🔓 Combo unlocked"
+                      : "";
+                    return (
+                      <option key={r.id} value={r.id}>
+                        {r.title} (cost {r.cost}){lockTag}
+                      </option>
+                    );
+                  })}
                 </select>
 
                 <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -561,6 +582,37 @@ export default function ManageStudentModal({
                   Group
                 </label>
               </div>
+
+              {(() => {
+                const selectedLinkedCard = reward?.cardId ? cardsMap.get(reward.cardId) : null;
+                const selectedEvoLocked = Boolean(
+                  selectedLinkedCard && !isCardUnlockedForStudent(student, selectedLinkedCard)
+                );
+                const selectedComboLocked = Boolean(
+                  selectedLinkedCard &&
+                    isComboCard(selectedLinkedCard) &&
+                    !isRewardComboUnlocked(student, selectedLinkedCard, { allCards: cards })
+                );
+                if (!selectedEvoLocked && !selectedComboLocked) return null;
+                return (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: "6px 10px",
+                      borderRadius: 8,
+                      background: selectedEvoLocked ? "#f5f3ff" : "#f0fdfa",
+                      border: `1px solid ${selectedEvoLocked ? "#ddd6fe" : "#99f6e4"}`,
+                      color: selectedEvoLocked ? "#6d28d9" : "#0f766e",
+                      fontSize: 12,
+                      fontWeight: 700,
+                    }}
+                  >
+                    {selectedEvoLocked
+                      ? "🔒 Evolution locked for this student."
+                      : `⏱️ Locked until ${student.name} completes the ${getComboPeriodShortLabel(selectedLinkedCard.combo?.period).toLowerCase()} combo for this reward.`}
+                  </div>
+                );
+              })()}
 
               {redeemMode === "individual" && (
                 <div style={{ marginTop: 10 }}>

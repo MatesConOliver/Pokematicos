@@ -379,5 +379,186 @@ describe("studentRewardService negative balance support", () => {
 
     expect(Date.parse(xp50.grantedAt)).toBeGreaterThan(rewardMs);
   });
-});
 
+  test("redeemIndividual blocks combo-locked reward and allows it once unlocked in current period", async () => {
+    const reqCard = { id: "card_a", title: "Card A", category: "points", points: 2 };
+    const comboRewardCard = {
+      id: "rew_combo",
+      title: "Secret Prize",
+      category: "rewards",
+      points: 10,
+      combo: {
+        isCombo: true,
+        period: "week",
+        repeatMode: "per_period",
+        requirements: [{ cardId: "card_a", count: 2 }],
+      },
+    };
+    const comboRewards = [{ id: "rew_combo", title: "Secret Prize", cost: 10, cardId: "rew_combo" }];
+    const alertFn = jest.fn();
+    const confirmFn = jest.fn().mockResolvedValue(true);
+
+    // Blocked when comboClaims does not contain current period unlock
+    const lockedStudent = {
+      id: "stu_1",
+      name: "Ana",
+      currentPoints: 50,
+      xp: 0,
+      cards: [],
+      rewardsHistory: [],
+      comboClaims: {},
+    };
+    const blockedOk = await redeemIndividual({
+      db: {},
+      classId: "class_1",
+      studentId: "stu_1",
+      rewardId: "rew_combo",
+      rewards: comboRewards,
+      students: [lockedStudent],
+      cards: [reqCard, comboRewardCard],
+      alertFn,
+      confirmFn,
+    });
+    expect(blockedOk).toBe(false);
+    expect(updateDoc).not.toHaveBeenCalled();
+    expect(alertFn).toHaveBeenCalledWith(
+      'This reward is locked until its weekly combo "Secret Prize" is completed.'
+    );
+
+    // Allowed once combo is unlocked (via applyComboCardGrants / comboClaims in current week)
+    const { getNaturalPeriodKey } = await import("./cardComboService");
+    const periodKey = getNaturalPeriodKey("week", new Date());
+    const unlockedStudent = {
+      ...lockedStudent,
+      comboClaims: {
+        rew_combo: {
+          everClaimed: true,
+          lastPeriodKey: periodKey,
+          periodKeys: [periodKey],
+        },
+      },
+    };
+
+    const allowedOk = await redeemIndividual({
+      db: {},
+      classId: "class_1",
+      studentId: "stu_1",
+      rewardId: "rew_combo",
+      rewards: comboRewards,
+      students: [unlockedStudent],
+      cards: [reqCard, comboRewardCard],
+      alertFn,
+      confirmFn,
+    });
+    expect(allowedOk).toBe(true);
+    expect(updateDoc).toHaveBeenCalledTimes(1);
+    const [, payload] = updateDoc.mock.calls[0];
+    expect(payload.currentPoints).toBe(40);
+  });
+
+  test("redeemIndividual triggers extra combo when a reward card is a combo requirement and persists comboClaims", async () => {
+    const reqRewardCard = { id: "rew_req", title: "Ticket", category: "rewards", points: 10 };
+    const surpriseExtra = {
+      id: "extra_surprise",
+      title: "Hidden Gem",
+      category: "extra",
+      points: 0,
+      combo: {
+        isCombo: true,
+        period: "week",
+        repeatMode: "once",
+        requirements: [{ cardId: "rew_req", count: 1 }],
+      },
+    };
+    const testRewards = [{ id: "rew_req", title: "Ticket", cost: 10, cardId: "rew_req" }];
+    const students = [
+      { id: "stu_1", name: "Ana", currentPoints: 30, xp: 0, cards: [], rewardsHistory: [], comboClaims: {} },
+    ];
+    const alertFn = jest.fn();
+
+    const ok = await redeemIndividual({
+      db: {},
+      classId: "class_1",
+      studentId: "stu_1",
+      rewardId: "rew_req",
+      rewards: testRewards,
+      students,
+      cards: [reqRewardCard, surpriseExtra],
+      alertFn,
+      confirmFn: jest.fn().mockResolvedValue(true),
+    });
+
+    expect(ok).toBe(true);
+    const [, payload] = updateDoc.mock.calls[0];
+    expect(payload.currentPoints).toBe(20); // extra combo awards 0 pts
+    expect(payload.cards.some((c) => c.cardId === "extra_surprise")).toBe(true);
+    expect(payload.comboClaims.extra_surprise).toBeDefined();
+    expect(payload.comboClaims.extra_surprise.everClaimed).toBe(true);
+  });
+
+  test("redeemGroup blocks if any participant has not unlocked the combo reward", async () => {
+    const batchUpdate = jest.fn();
+    const batchCommit = jest.fn().mockResolvedValue(undefined);
+    writeBatch.mockReturnValue({ update: batchUpdate, commit: batchCommit });
+
+    const reqCard = { id: "card_a", title: "Card A", category: "points", points: 2 };
+    const comboRewardCard = {
+      id: "rew_combo",
+      title: "Secret Prize",
+      category: "rewards",
+      points: 10,
+      combo: {
+        isCombo: true,
+        period: "week",
+        repeatMode: "once",
+        requirements: [{ cardId: "card_a", count: 1 }],
+      },
+    };
+    const comboRewards = [{ id: "rew_combo", title: "Secret Prize", cost: 10, cardId: "rew_combo" }];
+    const { getNaturalPeriodKey } = await import("./cardComboService");
+    const periodKey = getNaturalPeriodKey("week", new Date());
+
+    const students = [
+      {
+        id: "stu_1",
+        name: "Ana",
+        currentPoints: 20,
+        xp: 0,
+        cards: [],
+        rewardsHistory: [],
+        comboClaims: { rew_combo: { everClaimed: true, lastPeriodKey: periodKey } },
+      },
+      {
+        id: "stu_2",
+        name: "Luis",
+        currentPoints: 20,
+        xp: 0,
+        cards: [],
+        rewardsHistory: [],
+        comboClaims: {},
+      },
+    ];
+    const alertFn = jest.fn();
+
+    const ok = await redeemGroup({
+      db: {},
+      classId: "class_1",
+      rewardId: "rew_combo",
+      participants: [
+        ["stu_1", 5],
+        ["stu_2", 5],
+      ],
+      rewards: comboRewards,
+      students,
+      cards: [reqCard, comboRewardCard],
+      alertFn,
+      confirmFn: jest.fn().mockResolvedValue(true),
+    });
+
+    expect(ok).toBe(false);
+    expect(batchCommit).not.toHaveBeenCalled();
+    expect(alertFn).toHaveBeenCalledWith(
+      'Cannot redeem: Luis has not unlocked the combo reward "Secret Prize" for this period yet.'
+    );
+  });
+});

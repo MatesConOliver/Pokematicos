@@ -2,6 +2,8 @@ import {
   getNaturalPeriodKey,
   normalizeComboConfig,
   isComboCard,
+  isTrackableComboCard,
+  isRewardComboUnlocked,
   evaluateComboProgress,
   applyComboCardGrants,
 } from "./cardComboService";
@@ -32,10 +34,26 @@ describe("cardComboService", () => {
   });
 
   describe("normalizeComboConfig", () => {
-    test("returns null for non-points categories, disabled combos, or empty requirements", () => {
+    test("returns null for experience category, disabled combos, or empty requirements, while accepting points, rewards, and extra", () => {
+      expect(
+        normalizeComboConfig({ isCombo: true, period: "day", requirements: [{ cardId: "a", count: 1 }] }, { category: "experience" })
+      ).toBeNull();
       expect(
         normalizeComboConfig({ isCombo: true, period: "day", requirements: [{ cardId: "a", count: 1 }] }, { category: "rewards" })
-      ).toBeNull();
+      ).toEqual({
+        isCombo: true,
+        period: "day",
+        repeatMode: "per_period",
+        requirements: [{ cardId: "a", count: 1 }],
+      });
+      expect(
+        normalizeComboConfig({ isCombo: true, period: "week", requirements: [{ cardId: "a", count: 2 }] }, { category: "extra" })
+      ).toEqual({
+        isCombo: true,
+        period: "week",
+        repeatMode: "per_period",
+        requirements: [{ cardId: "a", count: 2 }],
+      });
       expect(
         normalizeComboConfig({ isCombo: false, period: "day", requirements: [{ cardId: "a", count: 1 }] })
       ).toBeNull();
@@ -106,10 +124,20 @@ describe("cardComboService", () => {
 
     const allCards = [cardA, cardB, comboWeekly, comboOnce];
 
-    test("isComboCard recognizes valid points combo cards only", () => {
+    test("isComboCard recognizes points, rewards, and extra combo cards (excluding experience), while isTrackableComboCard hides extra", () => {
+      const rewardCombo = { ...comboWeekly, category: "rewards" };
+      const extraCombo = { ...comboWeekly, category: "extra", points: 0 };
+      const xpCombo = { ...comboWeekly, category: "experience" };
+
       expect(isComboCard(cardA)).toBe(false);
       expect(isComboCard(comboWeekly)).toBe(true);
-      expect(isComboCard({ ...comboWeekly, category: "rewards" })).toBe(false);
+      expect(isComboCard(rewardCombo)).toBe(true);
+      expect(isComboCard(extraCombo)).toBe(true);
+      expect(isComboCard(xpCombo)).toBe(false);
+
+      expect(isTrackableComboCard(comboWeekly)).toBe(true);
+      expect(isTrackableComboCard(rewardCombo)).toBe(true);
+      expect(isTrackableComboCard(extraCombo)).toBe(false);
     });
 
     test("grants combo card with student's multiplier applied once requirements are met in the same week", () => {
@@ -297,6 +325,167 @@ describe("cardComboService", () => {
       expect(unlockedGrant.grantedComboCards.map((g) => g.cardId)).toEqual(["evo_combo"]);
       expect(unlockedGrant.currentPoints).toBe(30);
       expect(cardsArr).toHaveLength(4);
+    });
+
+    test("rewards combo acts as an unlock feature without awarding points or pushing into student.cards, and locks again in next period for per_period", () => {
+      const week1 = new Date(2026, 10, 25, 12, 0, 0);
+      const week2 = new Date(2026, 10, 30, 12, 0, 0);
+      const rewardCombo = {
+        id: "rew_combo",
+        title: "VIP Pass",
+        category: "rewards",
+        points: 25, // shop cost, NOT points awarded!
+        combo: {
+          isCombo: true,
+          period: "week",
+          repeatMode: "per_period",
+          requirements: [{ cardId: "card_a", count: 2 }],
+        },
+      };
+
+      const cardsArr = [
+        { id: "o1", cardId: "card_a", grantedAt: week1.toISOString() },
+        { id: "o2", cardId: "card_a", grantedAt: week1.toISOString() },
+      ];
+
+      expect(
+        isRewardComboUnlocked({ cards: cardsArr, comboClaims: {} }, rewardCombo, {
+          allCards: [cardA, rewardCombo],
+          now: week1,
+        })
+      ).toBe(false);
+
+      const grantRes = applyComboCardGrants({
+        cardsArr,
+        currentPoints: 10,
+        multiplier: 2,
+        allCards: [cardA, rewardCombo],
+        now: week1,
+        student: { comboClaims: {} },
+      });
+
+      expect(grantRes.hasNewClaims).toBe(true);
+      expect(grantRes.currentPoints).toBe(10); // points untouched
+      expect(grantRes.grantedComboCards).toEqual([]); // not pushed into cardsArr
+      expect(cardsArr).toHaveLength(2);
+      expect(grantRes.unlockedComboRewards).toEqual([
+        expect.objectContaining({
+          cardId: "rew_combo",
+          title: "VIP Pass",
+          cost: 25,
+          period: "week",
+          periodKey: "W:2026-11-23",
+        }),
+      ]);
+
+      // Unlocked during week 1
+      const unlockedStudent = { cards: cardsArr, comboClaims: grantRes.comboClaims };
+      expect(
+        isRewardComboUnlocked(unlockedStudent, rewardCombo, {
+          allCards: [cardA, rewardCombo],
+          now: week1,
+        })
+      ).toBe(true);
+
+      // Even if a redeemed copy is in student.cards, next week (week 2) locks again for per_period
+      const redeemedInWeek1 = {
+        cards: [...cardsArr, { id: "rew_owned", cardId: "rew_combo", grantedAt: week1.toISOString() }],
+        comboClaims: grantRes.comboClaims,
+      };
+      expect(
+        isRewardComboUnlocked(redeemedInWeek1, rewardCombo, {
+          allCards: [cardA, rewardCombo],
+          now: week2,
+        })
+      ).toBe(false);
+    });
+
+    test("extra surprise combo grants 0 pts and does NOT re-trigger if consumed from student.cards (e.g. evolution catalyst)", () => {
+      const today = new Date(2026, 10, 27, 15, 0, 0);
+      const extraCombo = {
+        id: "extra_stone",
+        title: "Secret Stone",
+        category: "extra",
+        points: 0,
+        combo: {
+          isCombo: true,
+          period: "week",
+          repeatMode: "per_period",
+          requirements: [{ cardId: "card_a", count: 1 }],
+        },
+      };
+
+      const cardsArr = [{ id: "o1", cardId: "card_a", grantedAt: today.toISOString() }];
+      const res1 = applyComboCardGrants({
+        cardsArr,
+        currentPoints: 12,
+        multiplier: 3,
+        allCards: [cardA, extraCombo],
+        now: today,
+        student: { comboClaims: {} },
+      });
+
+      expect(res1.hasNewClaims).toBe(true);
+      expect(res1.currentPoints).toBe(12); // 0 pts even with 3x multiplier
+      expect(res1.grantedComboCards).toEqual([
+        expect.objectContaining({
+          cardId: "extra_stone",
+          category: "extra",
+          pointsGranted: 0,
+        }),
+      ]);
+      expect(cardsArr).toHaveLength(2);
+      expect(cardsArr[1].pointsGranted).toBe(0);
+
+      // Simulate consuming the extra catalyst card
+      cardsArr.splice(1, 1);
+      expect(cardsArr).toHaveLength(1);
+
+      // Re-evaluating with persisted comboClaims must NOT re-grant in the same week
+      const res2 = applyComboCardGrants({
+        cardsArr,
+        currentPoints: 12,
+        multiplier: 3,
+        allCards: [cardA, extraCombo],
+        now: today,
+        student: { comboClaims: res1.comboClaims },
+      });
+
+      expect(res2.hasNewClaims).toBe(false);
+      expect(res2.grantedComboCards).toEqual([]);
+      expect(cardsArr).toHaveLength(1);
+    });
+
+    test("rewards cards can be used as combo requirements", () => {
+      const today = new Date(2026, 10, 27, 15, 0, 0);
+      const rewardReqCard = { id: "rew_ticket", title: "Cinema Ticket", category: "rewards", points: 15 };
+      const bonusAfterReward = {
+        id: "combo_after_rew",
+        title: "Popcorn Bonus",
+        category: "extra",
+        points: 0,
+        combo: {
+          isCombo: true,
+          period: "day",
+          repeatMode: "once",
+          requirements: [{ cardId: "rew_ticket", count: 1 }],
+        },
+      };
+
+      const cardsArr = [
+        { id: "o_rew", cardId: "rew_ticket", grantedAt: today.toISOString() },
+      ];
+      const res = applyComboCardGrants({
+        cardsArr,
+        currentPoints: 5,
+        multiplier: 1,
+        allCards: [rewardReqCard, bonusAfterReward],
+        now: today,
+        student: { comboClaims: {} },
+      });
+
+      expect(res.grantedComboCards.map((g) => g.cardId)).toEqual(["combo_after_rew"]);
+      expect(res.currentPoints).toBe(5);
     });
   });
 });

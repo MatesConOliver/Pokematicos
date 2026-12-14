@@ -229,6 +229,9 @@ export async function executeEvolution({
     if (comboRes.grantedComboCards.length > 0) {
       updatePayload.currentPoints = comboRes.currentPoints;
     }
+    if (comboRes?.hasNewClaims) {
+      updatePayload.comboClaims = comboRes.comboClaims;
+    }
 
     tx.update(studentRef, updatePayload);
 
@@ -237,6 +240,7 @@ export async function executeEvolution({
       evolvedCard: evolutionCard,
       baseCardId: eligibility.baseCardId,
       grantedComboCards: comboRes.grantedComboCards,
+      unlockedComboRewards: comboRes.unlockedComboRewards || [],
     };
   });
 }

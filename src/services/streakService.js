@@ -373,6 +373,9 @@ export async function changeStudentStreakValue({
 
         payload.cards = cardsArr;
         payload.currentPoints = comboRes.currentPoints;
+        if (comboRes?.hasNewClaims) {
+          payload.comboClaims = comboRes.comboClaims;
+        }
       }
     }
 
@@ -598,6 +601,9 @@ export async function bulkChangeStreakValue({
           });
           payload.cards = cardsArr;
           payload.currentPoints = comboRes.currentPoints;
+          if (comboRes?.hasNewClaims) {
+            payload.comboClaims = comboRes.comboClaims;
+          }
         }
       }
 

@@ -447,7 +447,9 @@ export default function StudentHistoryModal({
                               flexShrink: 0,
                             }}
                           >
-                            ⏱️ +{formatPoints(h.pointsAwarded ?? 0)} pts
+                            {Number(h.pointsAwarded ?? 0) !== 0
+                              ? `⏱️ +${formatPoints(h.pointsAwarded)} pts`
+                              : "⏱️ Combo"}
                           </div>
                         ) : isCode ? (
                           <div

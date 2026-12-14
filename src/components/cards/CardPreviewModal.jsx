@@ -127,8 +127,11 @@ export default function CardPreviewModal({
                       fontWeight: 800,
                     }}
                   >
-                    ⏱️ Combo · {getComboPeriodShortLabel(comboProgress.period)}
-                    {activeStudent && comboProgress.isAlreadyClaimed ? " ✓" : ""}
+                    {(cardPreview.category || "points") === "rewards"
+                      ? `⏱️ Combo unlock · ${getComboPeriodShortLabel(comboProgress.period)}${activeStudent && comboProgress.isAlreadyClaimed ? " 🔓" : ""}`
+                      : (cardPreview.category || "points") === "extra"
+                      ? `⏱️ Surprise combo · ${getComboPeriodShortLabel(comboProgress.period)}${activeStudent && comboProgress.isAlreadyClaimed ? " ✓" : ""}`
+                      : `⏱️ Combo · ${getComboPeriodShortLabel(comboProgress.period)}${activeStudent && comboProgress.isAlreadyClaimed ? " ✓" : ""}`}
                   </span>
                 )}
               </div>
@@ -139,7 +142,9 @@ export default function CardPreviewModal({
               {(cardPreview.category || "points") !== "extra" && (
                 <div style={{ marginTop: 8, fontWeight: 800, fontSize: 14, color: "#0f172a", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <span>
-                    {cardPreview.points || 0} {(cardPreview.category || "points") === "experience" ? "XP" : "pts"}
+                    {(cardPreview.category || "points") === "rewards"
+                      ? `Cost: ${cardPreview.points || 0} pts`
+                      : `${cardPreview.points || 0} ${(cardPreview.category || "points") === "experience" ? "XP" : "pts"}`}
                   </span>
                   {(cardPreview.category || "points") === "experience" && Number(cardPreview.multiplierBonus || 0) !== 0 && (
                     <span
@@ -264,7 +269,13 @@ export default function CardPreviewModal({
                     Combo Requirements ({getComboPeriodLabel(comboProgress.period)}):
                   </div>
                   <div style={{ fontSize: 11, color: "#115e59", marginBottom: 8 }}>
-                    {comboProgress.repeatMode === "once"
+                    {(cardPreview.category || "points") === "rewards"
+                      ? comboProgress.repeatMode === "once"
+                        ? "Unlocks this reward permanently once completed."
+                        : "Unlocks this reward during the period once completed."
+                      : (cardPreview.category || "points") === "extra"
+                      ? `Surprise auto-award (0 pts, hidden from student combo tracker)${comboProgress.repeatMode === "once" ? " · One-time." : " · Repeatable once per period."}`
+                      : comboProgress.repeatMode === "once"
                       ? "Can be earned once."
                       : "Repeatable once per period."}
                   </div>
@@ -310,7 +321,9 @@ export default function CardPreviewModal({
                   {activeStudent && (
                     <div style={{ marginTop: 8, fontSize: 11, color: comboProgress.isAlreadyClaimed ? "#15803d" : "#64748b", fontWeight: comboProgress.isAlreadyClaimed ? 700 : 400 }}>
                       {comboProgress.isAlreadyClaimed
-                        ? `✅ Already earned${comboProgress.repeatMode === "once" ? "" : " in this period"} by ${activeStudent.name}`
+                        ? (cardPreview.category || "points") === "rewards"
+                          ? `🔓 Reward unlocked${comboProgress.repeatMode === "once" ? "" : " for this period"} for ${activeStudent.name}`
+                          : `✅ Already earned${comboProgress.repeatMode === "once" ? "" : " in this period"} by ${activeStudent.name}`
                         : `Progress for: ${activeStudent.name}`}
                     </div>
                   )}

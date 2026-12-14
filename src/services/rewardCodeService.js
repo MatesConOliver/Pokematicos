@@ -180,13 +180,20 @@ export async function redeemRewardCode({
               if (comboRes.grantedComboCards.length > 0) {
                 updatePayload.currentPoints = comboRes.currentPoints;
               }
+              if (comboRes?.hasNewClaims) {
+                updatePayload.comboClaims = comboRes.comboClaims;
+              }
               await updateDoc(studentRef, updatePayload);
 
               const comboNames = comboRes.grantedComboCards.map((c) => `"${c.title}"`).join(", ");
+              const unlockedRewardNames = (comboRes.unlockedComboRewards || []).map((c) => `"${c.title}"`).join(", ");
+              const extras = [];
+              if (comboNames) extras.push(`combo unlocked: ${comboNames}`);
+              if (unlockedRewardNames) extras.push(`reward unlocked: ${unlockedRewardNames}`);
               return {
                 success: true,
-                message: comboNames
-                  ? `Reward card "${cardTitle}" added and combo unlocked: ${comboNames}!`
+                message: extras.length > 0
+                  ? `Reward card "${cardTitle}" added and ${extras.join("; ")}!`
                   : `Reward card "${cardTitle}" added to your collection!`,
                 achievement: {
                   cardId: cardIdToGive,
@@ -197,6 +204,7 @@ export async function redeemRewardCode({
                     0
                   ),
                   comboCards: comboRes.grantedComboCards,
+                  unlockedComboRewards: comboRes.unlockedComboRewards || [],
                 },
               };
             }
@@ -224,12 +232,19 @@ export async function redeemRewardCode({
     const comboNames = Array.isArray(achievement.comboCards) && achievement.comboCards.length > 0
       ? achievement.comboCards.map((c) => `"${c.title}"`).join(", ")
       : "";
+    const unlockedRewardNames =
+      Array.isArray(achievement.unlockedComboRewards) && achievement.unlockedComboRewards.length > 0
+        ? achievement.unlockedComboRewards.map((c) => `"${c.title}"`).join(", ")
+        : "";
+    const comboParts = [];
+    if (comboNames) comboParts.push(`combo unlocked: ${comboNames}`);
+    if (unlockedRewardNames) comboParts.push(`reward unlocked: ${unlockedRewardNames}`);
 
     return {
       success: true,
       message: achievement.cardName
-        ? comboNames
-          ? `Achievement redeemed! Card "${achievement.cardName}" added and combo unlocked: ${comboNames}!`
+        ? comboParts.length > 0
+          ? `Achievement redeemed! Card "${achievement.cardName}" added and ${comboParts.join("; ")}!`
           : `Achievement redeemed! Card "${achievement.cardName}" added to your collection.`
         : "Achievement successfully redeemed!",
       achievement,
@@ -454,6 +469,9 @@ export async function recordAndAwardAchievement({
     let finalPoints = baseNextPoints;
     let grantedComboCards = [];
 
+    let hasNewComboClaims = false;
+    let nextComboClaims = null;
+
     if (shouldAwardCard && cardIdToGive) {
       const postCardMult = computeEffectiveMultiplier(
         { ...studentData, cards: currentCards },
@@ -468,9 +486,16 @@ export async function recordAndAwardAchievement({
         student: studentData,
       });
       finalPoints = comboRes.currentPoints;
-      grantedComboCards = comboRes.grantedComboCards;
+      grantedComboCards = comboRes.grantedComboCards || [];
       if (grantedComboCards.length > 0) {
         achievement.comboCards = grantedComboCards;
+      }
+      if (comboRes.unlockedComboRewards?.length > 0) {
+        achievement.unlockedComboRewards = comboRes.unlockedComboRewards;
+      }
+      if (comboRes?.hasNewClaims) {
+        hasNewComboClaims = true;
+        nextComboClaims = comboRes.comboClaims;
       }
     }
 
@@ -480,6 +505,9 @@ export async function recordAndAwardAchievement({
     };
     if ((shouldAwardCard && cardIdToGive) || grantedComboCards.length > 0) {
       studentUpdates.cards = currentCards;
+    }
+    if (hasNewComboClaims) {
+      studentUpdates.comboClaims = nextComboClaims;
     }
 
     batch.update(studentRef, studentUpdates);
