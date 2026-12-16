@@ -734,5 +734,62 @@ describe("noticeBoardService", () => {
       ["rewardRedeemed", "Collector"],
     ]);
   });
-});
 
+  test("includes studyPosts with createdAt timestamps in News retroactively and skips untimestamped/untitled posts", () => {
+    const now = Date.parse("2026-12-16T18:00:00.000Z");
+    const studyPosts = [
+      {
+        id: "study_today",
+        title: "Level Up: Logarithms",
+        linkText: "Open Logarithms",
+        link: "4º ESO/logaritmosMYP5.html",
+        createdAt: Date.parse("2026-12-16T10:30:00.000Z"),
+      },
+      {
+        id: "study_old_edited",
+        title: "Level Up: Statistics",
+        linkText: "Open Statistics",
+        link: "4º ESO/estadisticaMYP5.html",
+        createdAt: Date.parse("2026-12-10T09:00:00.000Z"),
+        updatedAt: Date.parse("2026-12-16T12:00:00.000Z"),
+      },
+      {
+        id: "study_no_ts",
+        title: "Missing Timestamp Post",
+        linkText: "Open",
+        link: "https://example.com",
+      },
+      {
+        id: "study_blank_title",
+        title: "   ",
+        createdAt: Date.parse("2026-12-16T11:00:00.000Z"),
+      },
+    ];
+
+    const res = buildNoticeBoardData({
+      students: [],
+      cards: [],
+      streakConfigs: [],
+      studyPosts,
+      now,
+    });
+
+    expect(res.todayItems).toHaveLength(1);
+    expect(res.todayItems[0]).toMatchObject({
+      id: "studyPost:study_today",
+      type: "newStudyPost",
+      postTitle: "Level Up: Logarithms",
+      formattedDateTime: "Wed, Dec 16 · 11:30",
+    });
+
+    expect(res.olderItems).toHaveLength(1);
+    expect(res.olderItems[0]).toMatchObject({
+      id: "studyPost:study_old_edited",
+      type: "newStudyPost",
+      postTitle: "Level Up: Statistics",
+      formattedDateTime: "Thu, Dec 10 · 10:00",
+    });
+
+    expect(res.items.some((i) => i.postTitle === "Missing Timestamp Post")).toBe(false);
+  });
+});

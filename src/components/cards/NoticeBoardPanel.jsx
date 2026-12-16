@@ -80,6 +80,17 @@ function getItemMeta(item) {
             : "",
       };
     }
+    case "newStudyPost": {
+      return {
+        icon: "📚",
+        accentBg: "#eef2ff",
+        accentBorder: "#c7d2fe",
+        badgeText: "New study post",
+        badgeColor: "#4f46e5",
+        title: item.postTitle,
+        detail: "",
+      };
+    }
     case "codeCardRedeemed": {
       const hasPts = Number(item.pointsAwarded || 0) > 0;
       const actName =
@@ -632,6 +643,8 @@ export default function NoticeBoardPanel({
   rewards = [],
   streakConfigs = [],
   newsMessages = [],
+  studyPosts = [],
+  loading = false,
   flagValue = "A",
   flagEnabled = true,
   onSaveNewsMessages,
@@ -647,16 +660,25 @@ export default function NoticeBoardPanel({
 
   const { pinnedItems, items, todayItems, olderItems, currentYear } = useMemo(
     () =>
-      buildNoticeBoardData({
-        students,
-        cards,
-        rewards,
-        streakConfigs,
-        newsMessages,
-        flagValue,
-        flagEnabled,
-      }),
-    [students, cards, rewards, streakConfigs, newsMessages, flagValue, flagEnabled]
+      loading
+        ? {
+            pinnedItems: [],
+            items: [],
+            todayItems: [],
+            olderItems: [],
+            currentYear: null,
+          }
+        : buildNoticeBoardData({
+            students,
+            cards,
+            rewards,
+            streakConfigs,
+            newsMessages,
+            studyPosts,
+            flagValue,
+            flagEnabled,
+          }),
+    [loading, students, cards, rewards, streakConfigs, newsMessages, studyPosts, flagValue, flagEnabled]
   );
 
   const handleCreateMessage = async (e) => {
@@ -845,7 +867,22 @@ export default function NoticeBoardPanel({
         </div>
       )}
 
-      {items.length === 0 ? (
+      {loading ? (
+        <div
+          style={{
+            padding: 18,
+            borderRadius: 14,
+            background: "rgba(255, 255, 255, 0.92)",
+            border: "1px solid #e2e8f0",
+            textAlign: "center",
+            color: "#64748b",
+            fontSize: 13,
+            fontWeight: 600,
+          }}
+        >
+          Loading news...
+        </div>
+      ) : items.length === 0 ? (
         <div
           style={{
             padding: 18,

@@ -21,6 +21,7 @@ export default function CardLibrary({
   streakConfigs,
   newsMessages = [],
   studyPosts = [],
+  loadingStudents = false,
   loadingCards,
   loadingRewards,
   lockedInputRef,
@@ -308,6 +309,8 @@ export default function CardLibrary({
             rewards={rewards}
             streakConfigs={streakConfigs}
             newsMessages={newsMessages}
+            studyPosts={studyPosts}
+            loading={Boolean(loadingStudents || loadingCards || loadingRewards)}
             flagValue={effectivePreviewFlag}
             flagEnabled={Boolean(flagConfig)}
             onSaveNewsMessages={onSaveNewsMessages}

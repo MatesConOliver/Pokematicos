@@ -2,7 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DEFAULT_LIBRARY_TAB, getVisibleLibraryTabs } from "./CardLibrary";
+import CardLibrary, { DEFAULT_LIBRARY_TAB, getVisibleLibraryTabs } from "./CardLibrary";
 import LibraryCardRow from "./LibraryCardRow";
 import CardPreviewModal from "./CardPreviewModal";
 import NoticeBoardPanel from "./NoticeBoardPanel";
@@ -192,6 +192,76 @@ describe("Reward card optional message box UI and admin-only visibility", () => 
     );
     expect(guestHtml).not.toContain("Private window seat note");
     expect(guestHtml).not.toContain("Group song choice");
+  });
+
+  test("NoticeBoardPanel renders 'New study post' with the study post title", () => {
+    const html = renderToStaticMarkup(
+      <NoticeBoardPanel
+        mode="guest"
+        students={[]}
+        cards={[]}
+        rewards={[]}
+        studyPosts={[
+          {
+            id: "study_1",
+            title: "Level Up: Logarithms",
+            linkText: "Open",
+            link: "4º ESO/logaritmosMYP5.html",
+            createdAt: Date.now(),
+          },
+          {
+            id: "study_no_ts",
+            title: "Untimestamped Post",
+            linkText: "Open",
+            link: "https://example.com",
+          },
+        ]}
+      />
+    );
+    expect(html).toContain("New study post");
+    expect(html).toContain("Level Up: Logarithms");
+    expect(html).not.toContain("Untimestamped Post");
+  });
+
+  test("NoticeBoardPanel shows 'Loading news...' and hides old study posts while loading is true", () => {
+    const studyPosts = [
+      {
+        id: "study_old",
+        title: "Old Study Topic",
+        linkText: "Open",
+        link: "https://example.com",
+        createdAt: Date.now() - 86400000 * 30,
+      },
+    ];
+
+    const loadingHtml = renderToStaticMarkup(
+      <NoticeBoardPanel
+        mode="guest"
+        loading={true}
+        students={[]}
+        cards={[]}
+        rewards={[]}
+        studyPosts={studyPosts}
+      />
+    );
+    expect(loadingHtml).toContain("Loading news...");
+    expect(loadingHtml).not.toContain("New study post");
+    expect(loadingHtml).not.toContain("Old Study Topic");
+
+    const libraryLoadingHtml = renderToStaticMarkup(
+      <CardLibrary
+        mode="guest"
+        cards={[]}
+        rewards={[]}
+        students={[]}
+        studyPosts={studyPosts}
+        loadingStudents={true}
+        loadingCards={false}
+        loadingRewards={false}
+      />
+    );
+    expect(libraryLoadingHtml).toContain("Loading news...");
+    expect(libraryLoadingHtml).not.toContain("Old Study Topic");
   });
 
   test("StudentHistoryModal shows reward studentMessage only to admins", () => {

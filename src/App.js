@@ -1720,6 +1720,7 @@ export default function App() {
               rewards={rewards}
               newsMessages={activeClass?.newsMessages || []}
               studyPosts={activeClass?.studyPosts || []}
+              loadingStudents={loadingStudents}
               loadingCards={loadingCards}
               loadingRewards={loadingRewards}
               streakConfigs={activeClass?.streakConfigs || []}

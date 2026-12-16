@@ -19,6 +19,10 @@ export default function useClassData({ db, activeClassId }) {
   const [loadingCards, setLoadingCards] = useState(false);
   const [loadingRewards, setLoadingRewards] = useState(false);
 
+  const [loadedStudentsClassId, setLoadedStudentsClassId] = useState(null);
+  const [loadedCardsClassId, setLoadedCardsClassId] = useState(null);
+  const [loadedRewardsClassId, setLoadedRewardsClassId] = useState(null);
+
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
@@ -41,15 +45,20 @@ export default function useClassData({ db, activeClassId }) {
     return () => unsub();
   }, [db]);
 
+  const activeClass = classesList.find((item) => item.id === activeClassId);
+  const isArchivedClass = Boolean(activeClass?.archivedUrl);
+
   useEffect(() => {
-    const activeClass = classesList.find((item) => item.id === activeClassId);
-    if (!activeClassId || activeClass?.archivedUrl) {
+    if (!activeClassId || isArchivedClass) {
       setStudents([]);
       setCards([]);
       setRewards([]);
       setLoadingStudents(false);
       setLoadingCards(false);
       setLoadingRewards(false);
+      setLoadedStudentsClassId(null);
+      setLoadedCardsClassId(null);
+      setLoadedRewardsClassId(null);
       return;
     }
 
@@ -65,11 +74,13 @@ export default function useClassData({ db, activeClassId }) {
           studentNameCollator.compare(String(a.name || ""), String(b.name || ""))
         );
         setStudents(arr);
+        setLoadedStudentsClassId(activeClassId);
         setLoadingStudents(false);
       },
       (err) => {
         console.error("students snapshot err", err);
         setErrorMsg("Error loading students.");
+        setLoadedStudentsClassId(activeClassId);
         setLoadingStudents(false);
       }
     );
@@ -81,11 +92,13 @@ export default function useClassData({ db, activeClassId }) {
         const arr = [];
         snap.forEach((d) => arr.push({ id: d.id, ...d.data() }));
         setCards(arr);
+        setLoadedCardsClassId(activeClassId);
         setLoadingCards(false);
       },
       (err) => {
         console.error("cards snapshot err", err);
         setErrorMsg("Error loading cards.");
+        setLoadedCardsClassId(activeClassId);
         setLoadingCards(false);
       }
     );
@@ -97,11 +110,13 @@ export default function useClassData({ db, activeClassId }) {
         const arr = [];
         snap.forEach((d) => arr.push({ id: d.id, ...d.data() }));
         setRewards(arr);
+        setLoadedRewardsClassId(activeClassId);
         setLoadingRewards(false);
       },
       (err) => {
         console.error("rewards snapshot err", err);
         setErrorMsg("Error loading rewards.");
+        setLoadedRewardsClassId(activeClassId);
         setLoadingRewards(false);
       }
     );
@@ -111,17 +126,25 @@ export default function useClassData({ db, activeClassId }) {
       unsubCards();
       unsubRewards();
     };
-  }, [activeClassId, classesList, db]);
+  }, [activeClassId, isArchivedClass, db]);
+
+  const hasActiveSubcollections = Boolean(activeClassId && !isArchivedClass);
 
   return {
     classesList,
-    students,
-    cards,
-    rewards,
+    students: hasActiveSubcollections ? students : [],
+    cards: hasActiveSubcollections ? cards : [],
+    rewards: hasActiveSubcollections ? rewards : [],
     loadingClasses,
-    loadingStudents,
-    loadingCards,
-    loadingRewards,
+    loadingStudents: hasActiveSubcollections
+      ? loadingStudents || loadedStudentsClassId !== activeClassId
+      : false,
+    loadingCards: hasActiveSubcollections
+      ? loadingCards || loadedCardsClassId !== activeClassId
+      : false,
+    loadingRewards: hasActiveSubcollections
+      ? loadingRewards || loadedRewardsClassId !== activeClassId
+      : false,
     errorMsg,
   };
 }

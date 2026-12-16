@@ -10,6 +10,7 @@ export default function LibrarySection({
   rewards,
   newsMessages = [],
   studyPosts = [],
+  loadingStudents = false,
   loadingCards,
   loadingRewards,
   streakConfigs,
@@ -45,6 +46,7 @@ export default function LibrarySection({
       rewards={rewards}
       newsMessages={newsMessages}
       studyPosts={studyPosts}
+      loadingStudents={loadingStudents}
       loadingCards={loadingCards}
       loadingRewards={loadingRewards}
       streakConfigs={streakConfigs}

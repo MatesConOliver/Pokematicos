@@ -110,6 +110,7 @@ export function buildNoticeBoardData({
   rewards = [],
   streakConfigs = [],
   newsMessages = [],
+  studyPosts = [],
   flagValue = "A",
   flagEnabled = true,
   now = Date.now(),
@@ -120,6 +121,7 @@ export function buildNoticeBoardData({
   const safeRewards = Array.isArray(rewards) ? rewards : [];
   const safeStreakConfigs = Array.isArray(streakConfigs) ? streakConfigs : [];
   const safeNewsMessages = Array.isArray(newsMessages) ? newsMessages : [];
+  const safeStudyPosts = Array.isArray(studyPosts) ? studyPosts : [];
   const defaultPreviewFlag = flagEnabled && flagValue === "B" ? "B" : "A";
 
   const todayParts = getMadridDateParts(now);
@@ -551,6 +553,29 @@ export function buildNoticeBoardData({
         imageURL,
       });
     }
+  }
+
+  // 4c. Study posts (works retroactively for posts that already have a createdAt timestamp)
+  for (const post of safeStudyPosts) {
+    if (!post || typeof post !== "object") continue;
+    const postTitle = String(post.title || "").trim();
+    if (!postTitle) continue;
+
+    const ts = parseNoticeTimestamp(post.createdAt);
+    if (ts === null) continue;
+    const mParts = getMadridDateParts(ts);
+    if (!mParts) continue;
+
+    rawItems.push({
+      id: `studyPost:${post.id || `${ts}_${postTitle}`}`,
+      type: "newStudyPost",
+      timestamp: ts,
+      year: mParts.year,
+      madridDateKey: mParts.dateKey,
+      formattedDateTime: mParts.displayDateTime,
+      hasExactTime: true,
+      postTitle,
+    });
   }
 
   // 5. Admin news messages (pinned appear at top; unpinned follow normal 20-item Today/Older logic)
