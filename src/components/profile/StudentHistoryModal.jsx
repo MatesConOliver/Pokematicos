@@ -167,7 +167,7 @@ export default function StudentHistoryModal({
                 className="pill"
                 style={{ background: "rgba(254, 243, 199, 0.85)", color: "#92400e", fontWeight: 700 }}
               >
-                ✨ {student.xp || 0} XP
+                ✨ {formatPoints(student.xp || 0)} XP
               </span>
               {effectiveMultiplier !== 1 && (
                 <span
@@ -481,7 +481,7 @@ export default function StudentHistoryModal({
                               flexShrink: 0,
                             }}
                           >
-                            -{h.cost ?? 0} pts
+                            -{formatPoints(h.cost ?? 0)} pts
                           </div>
                         )}
                       </div>
@@ -521,7 +521,7 @@ export default function StudentHistoryModal({
                           <span style={{ fontWeight: 600 }}>Splitting with: </span>
                           {h.contributors
                             .filter((c) => c.name !== student.name)
-                            .map((c) => `${c.name} (${c.cost})`)
+                            .map((c) => `${c.name} (${formatPoints(c.cost)})`)
                             .join(", ")}
                         </div>
                       )}

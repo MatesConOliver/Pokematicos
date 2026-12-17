@@ -305,7 +305,7 @@ export default function StudentsPanel({
 
                     <div style={{ textAlign: "right", whiteSpace: "nowrap", flexShrink: 0 }}>
                       <div className="muted" style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>
-                        XP: {student.xp || 0}
+                        XP: {formatPoints(student.xp || 0)}
                       </div>
                       {(() => {
                         const effectiveMultiplier = computeEffectiveMultiplier(student, today, cards);

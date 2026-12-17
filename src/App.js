@@ -2149,8 +2149,9 @@ export default function App() {
           onRedeemGroup={(rewardId, sharesMap) => {
             // 1. Convert the "Map" {id: 10} into an "Array" [[id, 10]]
             const participants = Object.entries(sharesMap)
-              .filter(([_, amount]) => Number(amount) > 0); // Only include those who pay
-            
+              .map(([sid, amount]) => [sid, round2(Number(amount || 0))])
+              .filter(([_, amount]) => amount > 0); // Only include those who pay
+
             // 2. Call the main function with the correct arguments
             redeemGroup(activeClassId, rewardId, participants);
           }}

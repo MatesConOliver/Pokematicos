@@ -3,6 +3,7 @@ import { computeEffectiveMultiplier } from "../../utils/floatWindowUtils";
 import { pickEditableFloatWindow } from "../../services/streakService";
 import { getCardDisplayImage } from "../../utils/cardImageUtils";
 import { round2, formatPoints } from "../../utils/helpers";
+import { calculateGroupSharesTotal } from "../../services/studentRewardService";
 import { isCardUnlockedForStudent } from "../../services/cardEvolutionService";
 import {
   isComboCard,
@@ -54,10 +55,10 @@ export default function ManageStudentModal({
   }, [redeemRewardId, redeemMode]);
 
   const reward = rewards.find((r) => r.id === redeemRewardId) || null;
-  const requiredCost = Number(reward?.cost || 0);
+  const requiredCost = round2(Number(reward?.cost || 0));
 
   const selectedSharesTotal = useMemo(() => {
-    return Object.values(shares).reduce((acc, v) => acc + Number(v || 0), 0);
+    return calculateGroupSharesTotal(shares);
   }, [shares]);
 
   const cardsMap = useMemo(() => {
@@ -121,7 +122,7 @@ export default function ManageStudentModal({
 
   const [editName, setEditName] = useState(student.name || "");
   const [editCurrentPoints, setEditCurrentPoints] = useState(round2(student.currentPoints || 0));
-  const [editXP, setEditXP] = useState(student.xp || 0);
+  const [editXP, setEditXP] = useState(round2(student.xp || 0));
   const [editMultiplier, setEditMultiplier] = useState(
     typeof student.multiplier === "number" ? student.multiplier : 1
   );
@@ -129,7 +130,7 @@ export default function ManageStudentModal({
   useEffect(() => {
     setEditName(student.name || "");
     setEditCurrentPoints(round2(student.currentPoints || 0));
-    setEditXP(student.xp || 0);
+    setEditXP(round2(student.xp || 0));
     setEditMultiplier(typeof student.multiplier === "number" ? student.multiplier : 1);
   }, [student.id, student.name, student.currentPoints, student.xp, student.multiplier]);
 
@@ -179,7 +180,7 @@ export default function ManageStudentModal({
             <h3 style={{ margin: 0 }}>Manage: {student.name}</h3>
             <div className="muted">
               Current: <span className="pill">{formatPoints(student.currentPoints)} pts</span>{" "}
-              • XP: <span className="pill">{student.xp || 0}</span>
+              • XP: <span className="pill">{formatPoints(student.xp || 0)}</span>
               {effectiveMultiplier !== 1 && (
                 <>
                   {" "}• Multiplier: <span className="pill">x{effectiveMultiplier}</span>
@@ -264,7 +265,7 @@ export default function ManageStudentModal({
                     onClick={() => {
                       setEditName(student.name || "");
                       setEditCurrentPoints(round2(student.currentPoints || 0));
-                      setEditXP(student.xp || 0);
+                      setEditXP(round2(student.xp || 0));
                       setEditMultiplier(typeof student.multiplier === "number" ? student.multiplier : 1);
                     }}
                   >
@@ -557,7 +558,7 @@ export default function ManageStudentModal({
                       : "";
                     return (
                       <option key={r.id} value={r.id}>
-                        {r.title} (cost {r.cost}){lockTag}
+                        {r.title} (cost {formatPoints(r.cost)}){lockTag}
                       </option>
                     );
                   })}
@@ -652,6 +653,7 @@ export default function ManageStudentModal({
                         <input
                           type="number"
                           min="0"
+                          step="0.01"
                           value={shares[s.id] ?? ""}
                           onChange={(e) => {
                             const raw = e.target.value;

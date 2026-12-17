@@ -1,4 +1,4 @@
-import { redeemIndividual, redeemGroup } from "./studentRewardService";
+import { redeemIndividual, redeemGroup, calculateGroupSharesTotal } from "./studentRewardService";
 import { doc, updateDoc, writeBatch, increment } from "firebase/firestore";
 
 jest.mock("firebase/firestore", () => ({
@@ -560,5 +560,50 @@ describe("studentRewardService negative balance support", () => {
     expect(alertFn).toHaveBeenCalledWith(
       'Cannot redeem: Luis has not unlocked the combo reward "Secret Prize" for this period yet.'
     );
+  });
+
+  test("calculateGroupSharesTotal eliminates floating-point drift across decimal shares", () => {
+    expect(calculateGroupSharesTotal({ s1: 0.1, s2: 0.2 })).toBe(0.3);
+    expect(calculateGroupSharesTotal({ s1: 12.3, s2: 12.7, s3: 0.1, s4: 0.2 })).toBe(25.3);
+    expect(calculateGroupSharesTotal({ s1: 33.33, s2: 33.33, s3: 33.34 })).toBe(100);
+    expect(calculateGroupSharesTotal({ s1: 8.35, s2: 8.35, s3: 8.3 })).toBe(25);
+    expect(calculateGroupSharesTotal({ s1: "", s2: null, s3: "4.15" })).toBe(4.15);
+    expect(calculateGroupSharesTotal(null)).toBe(0);
+  });
+
+  test("redeemGroup stores rounded decimal shares and prevents float drift in XP and balances", async () => {
+    const batchUpdate = jest.fn();
+    const batchCommit = jest.fn().mockResolvedValue(undefined);
+    writeBatch.mockReturnValue({ update: batchUpdate, commit: batchCommit });
+
+    const students = [
+      { id: "stu_1", name: "Ana", currentPoints: 10.3, xp: 0.1, cards: [], rewardsHistory: [] },
+      { id: "stu_2", name: "Luis", currentPoints: 15.6, xp: 0.2, cards: [], rewardsHistory: [] },
+    ];
+
+    const ok = await redeemGroup({
+      db: {},
+      classId: "class_1",
+      rewardId: "rew_1",
+      participants: [
+        ["stu_1", 10.1 + 0.2],
+        ["stu_2", 9.4 + 0.3],
+      ],
+      rewards,
+      students,
+      cards,
+      alertFn: jest.fn(),
+      confirmFn: jest.fn().mockResolvedValue(true),
+    });
+
+    expect(ok).toBe(true);
+    expect(batchUpdate.mock.calls[0][1].currentPoints).toBe(0);
+    expect(batchUpdate.mock.calls[1][1].currentPoints).toBe(5.9);
+    expect(batchUpdate.mock.calls[0][1].rewardsHistory[0].contributors).toEqual([
+      { name: "Ana", cost: 10.3 },
+      { name: "Luis", cost: 9.7 },
+    ]);
+    expect(increment).toHaveBeenCalledWith(10.3);
+    expect(increment).toHaveBeenCalledWith(9.7);
   });
 });

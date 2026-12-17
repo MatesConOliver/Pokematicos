@@ -198,7 +198,7 @@ export default function ProfileModal({
                 ⭐ {currentPoints} pts
               </span>
               <span className="pill" style={{ background: "rgba(254, 243, 199, 0.85)", color: "#92400e", fontWeight: 700 }}>
-                ✨ {student.xp || 0} XP
+                ✨ {formatPoints(student.xp || 0)} XP
               </span>
               {effectiveMultiplier !== 1 && (
                 <span className="pill" style={{ background: "rgba(237, 233, 254, 0.85)", color: "#6d28d9", fontWeight: 700 }}>

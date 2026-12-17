@@ -22,6 +22,13 @@ import {
 
 export const MAX_REDEEM_MESSAGE_LENGTH = 300;
 
+export function calculateGroupSharesTotal(shares) {
+  if (!shares || typeof shares !== "object") return 0;
+  return round2(
+    Object.values(shares).reduce((acc, value) => acc + (Number(value) || 0), 0)
+  );
+}
+
 export function normalizeRedeemMessage(message) {
   if (typeof message !== "string") return "";
   return message.trim().slice(0, MAX_REDEEM_MESSAGE_LENGTH);
@@ -126,7 +133,7 @@ export async function redeemIndividual({
   const r = rewards.find((x) => x.id === rewardId);
   if (!r) return alertFn ? alertFn("Reward not found") : undefined;
 
-  const cost = Number(r.cost || 0);
+  const cost = round2(Number(r.cost || 0));
   const s = students.find((x) => x.id === studentId);
   if (!s) return;
 
@@ -186,8 +193,8 @@ export async function redeemIndividual({
     const studentRef = doc(db, `classes/${classId}/students/${studentId}`);
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
-    const oldXp = Number(s.xp || 0);
-    const newXp = oldXp + cost;
+    const oldXp = round2(Number(s.xp || 0));
+    const newXp = round2(oldXp + cost);
 
     const historyEntry = {
       id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -328,7 +335,8 @@ export async function redeemGroup({
     .map(([sid, share]) => {
       const st = students.find((s) => s.id === sid);
       if (!st) return null;
-      const after = round2(Number(st.currentPoints || 0) - Number(share || 0));
+      const costNum = round2(Number(share || 0));
+      const after = round2(Number(st.currentPoints || 0) - costNum);
       return after < 0 ? `${st.name} (${after} pts)` : null;
     })
     .filter(Boolean);
@@ -363,7 +371,7 @@ export async function redeemGroup({
     const now = new Date(nowMs).toISOString();
     const contributors = participants.map(([sid, share]) => {
       const sName = students.find((s) => s.id === sid)?.name || "Unknown";
-      return { name: sName, cost: Number(share) };
+      return { name: sName, cost: round2(Number(share || 0)) };
     });
 
     let anyoneLeveledUp = false;
@@ -373,9 +381,9 @@ export async function redeemGroup({
       if (!st) continue;
 
       const studentRef = doc(db, `classes/${classId}/students/${sid}`);
-      const costNum = Number(share);
-      const oldXp = Number(st.xp || 0);
-      const newXp = oldXp + costNum;
+      const costNum = round2(Number(share || 0));
+      const oldXp = round2(Number(st.xp || 0));
+      const newXp = round2(oldXp + costNum);
 
       const historyEntry = {
         id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,

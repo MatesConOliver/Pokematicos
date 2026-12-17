@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { buildNoticeBoardData } from "../../services/noticeBoardService";
-import { uid } from "../../utils/helpers";
+import { uid, formatPoints } from "../../utils/helpers";
 import YearDivider from "../common/YearDivider";
 
 function getItemMeta(item) {
@@ -41,7 +41,7 @@ function getItemMeta(item) {
         badgeText: "Reward redeemed",
         badgeColor: "#ca8a04",
         title: `${item.studentName} redeemed ${item.rewardTitle}`,
-        detail: item.cost > 0 ? `${item.cost} pts` : "",
+        detail: item.cost > 0 ? `${formatPoints(item.cost)} pts` : "",
       };
     }
     case "experienceCard": {
