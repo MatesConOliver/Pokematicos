@@ -40,7 +40,7 @@ describe("ActivityCatalogueManager bulk upload presets", () => {
     container.remove();
   });
 
-  test("shows no predefined pack buttons and keeps Paste JSON in Bulk Upload", async () => {
+  test("shows Dinero 3º ESO / MYP 4 preset alongside Paste JSON and loads all 10 rewards", async () => {
     await act(async () => {
       root.render(<ActivityCatalogueManager db={{}} classId="class1" alertFn={jest.fn()} />);
     });
@@ -56,9 +56,28 @@ describe("ActivityCatalogueManager bulk upload presets", () => {
 
     const text = container.textContent;
     expect(text).toContain("Paste JSON");
+    expect(text).toContain("Dinero 3º ESO / MYP 4 (10)");
     expect(text).not.toContain("Statistics MYP5 Completed");
     expect(text).not.toContain("Probability (");
     expect(text).not.toContain("Both 4º Packs");
     expect(text).not.toContain("Rationals 3º ESO");
+
+    const dineroBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.includes("Dinero 3º ESO / MYP 4 (10)")
+    );
+    expect(dineroBtn).toBeTruthy();
+
+    await act(async () => {
+      dineroBtn.click();
+    });
+
+    const previewText = container.textContent;
+    expect(previewText).toContain("10/10 selected");
+    expect(previewText).toContain("Dinero/H01");
+    expect(previewText).toContain("Dinero/H05");
+    expect(previewText).toContain("Dinero/S01");
+    expect(previewText).toContain("Dinero/S05");
+    expect(previewText).toContain("Upload 10 Activities to Class");
   });
 });
+
