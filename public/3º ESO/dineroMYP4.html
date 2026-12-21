@@ -2439,12 +2439,8 @@ main:has(.inicioMyp4) {
   font-weight: 700;
   color: #30234c;
 }
-.inicioAccesos {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
 .inicioMyp4 button.inicioAcceso {
+  width: 100%;
   background: #fff;
   border: 2px solid #fff;
   color: #30234c;
@@ -2490,8 +2486,7 @@ main:has(.inicioMyp4) {
   .inicioHero p {
     font-size: 15px;
   }
-  .inicioGrid,
-  .inicioAccesos {
+  .inicioGrid {
     grid-template-columns: 1fr;
   }
   .inicioTarjeta {
@@ -6983,7 +6978,7 @@ const strings = {
   ],
   today: ['¿Qué quieres hacer hoy?', 'What would you like to do today?'],
   exam: ['Preparar examen', 'Prepare for an exam'],
-  investigate: ['Investigar · B', 'Investigate · B'],
+  investigate: ['Reto de investigación · Criterio B', 'Investigation challenge · Criterion B'],
   percentages: ['Porcentajes y precios', 'Percentages and prices'],
   ratios: ['Proporcionalidad en contexto', 'Proportion in context'],
   patterns: ['Investigar patrones', 'Explore patterns'],
@@ -7755,10 +7750,7 @@ function home() {
     <section aria-label="${say('Espacios de aprendizaje', 'Learning spaces')}">
       ${spaceCards(spaces)}
     </section>
-    <div class="inicioAccesos">
-      ${btn('exam', `<span aria-hidden="true">📝</span> ${t('exam')}`, 'inicioAcceso')}
-      ${btn('investigate', `<span aria-hidden="true">🔬</span> ${t('investigate')}`, 'inicioAcceso')}
-    </div>
+    ${btn('exam', `<span aria-hidden="true">📝</span> ${t('exam')}`, 'inicioAcceso')}
     ${
       done >= total
         ? `<section class="panel wsBanner wsBannerOpen">
@@ -16424,7 +16416,7 @@ function rewardMeta(id) {
         'Guarda una investigación del Criterio B con regla, comprobación y autorrevisión completas.',
         'Save a Criterion B investigation with complete rule, checks and revision.',
       ),
-      cta: say('Investigar · B', 'Investigate · B'),
+      cta: t('investigate'),
       target: 'investigate',
     },
     H05: {
