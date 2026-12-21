@@ -5615,6 +5615,7 @@ function tripPending(s, id) {
 function tripCase(id, v, mode, seed, edition = id === '4.4' && v === 'B' ? 51 : savingSkill(id) ? 50 : 41) {
   const c = { id, v, mode, seed, edition };
   const d = tripFacts(c);
+  const predictFirst = comparingDeposits(c);
   return {
     ...c,
     ...(id === '4.4' ? { year: 1 } : {}),
@@ -5625,8 +5626,8 @@ function tripCase(id, v, mode, seed, edition = id === '4.4' && v === 'B' ? 51 : 
     profile: id === '4.2' && v === 'B' ? 1 : 0,
     preferences: ['', '', ''],
     notes: ['', '', ''],
-    ready: true,
-    prediction: '?',
+    ready: !predictFirst,
+    prediction: predictFirst ? '' : '?',
     hint: 0,
     model: false,
     attempts: [],
@@ -7054,12 +7055,12 @@ const strings = {
   specific: ['Estas dos cestas', 'These two baskets'],
   minimum: ['Gasto mínimo en una sola tienda', 'Minimum spend in one shop'],
   oral: ['Explícalo en voz alta o en tu cuaderno de Matemáticas.', 'Explain aloud or in your Maths notebook.'],
-  oneLeft: ['Te falta una variante para lograr autonomía.', 'One more variant for independent work.'],
+  oneLeft: ['Te falta el desafío A para lograr autonomía.', 'Complete challenge A to earn independent status.'],
   recover: ['Prueba con otros datos sin ayuda.', 'Try new data without help.'],
   resumePending: ['Continúa la variante pendiente.', 'Resume your unfinished variant.'],
   bothDone: [
-    'Ya has superado las dos variantes. Revisa tus cálculos y justificaciones.',
-    'You have passed both variants. Review your calculations and explanations.',
+    'Ya has superado el desafío A. Revisa tus cálculos y justificaciones.',
+    'You have passed challenge A. Review your calculations and explanations.',
   ],
   correct: ['¡Bien comparado!', 'Good comparison!'],
   check: ['Comprobar', 'Check'],
@@ -7086,13 +7087,15 @@ const strings = {
   done: ['Cálculo comprobado en práctica', 'Calculation checked in practice'],
   pending: ['Justificación por revisar', 'Reasoning awaiting review'],
   progressRule: [
-    'Para lograr autonomía, acierta a la primera sin pistas ni solución en un caso de cada variante. Puedes volver a intentarlo con datos nuevos.',
-    'To work independently, solve one case of each variant on your first try without hints or solutions. You can try again with new data.',
+    'Para lograr autonomía en cada destreza, resuelve el desafío A a la primera, sin pistas ni solución. En 2.3 necesitas los tres casos. La práctica extra B es opcional. Puedes volver a intentarlo con datos nuevos.',
+    'To earn independent status in each skill, solve challenge A on your first try without hints or solutions. For 2.3, solve all three cases. Extra practice B is optional. You can try again with new data.',
   ],
   zero: ['Por empezar', 'Not started'],
   working: ['En práctica', 'Practising'],
   autonomous: ['Autónoma', 'Independent'],
   missingCase: ['Pendiente', 'Pending'],
+  available: ['Disponible', 'Available'],
+  optionalExtra: ['B · Opcional', 'B · Optional'],
   reached: ['Conseguida', 'Achieved'],
   history: ['Casos guardados', 'Saved cases'],
   review: ['Revisar', 'Review'],
@@ -7138,6 +7141,11 @@ const strings = {
 };
 const en = () => state.lang === 'en';
 const t = (key) => strings[key][Number(en())];
+// B1 y B2 de 2.3 son casos obligatorios. Solo la variante B es adicional.
+function progressVariantLabel(variant, earned, label = variant) {
+  const extra = variant === 'B';
+  return (extra ? t('optionalExtra') : label) + ' · ' + t(earned ? 'reached' : extra ? 'available' : 'missingCase');
+}
 const money = (p) =>
   en()
     ? '€' + (p / 100).toFixed(p % 100 ? 2 : 0)
@@ -8607,13 +8615,13 @@ function percentStatus(id) {
   );
 }
 function percentProgress() {
-  return `<section class="panel skillRow"><h2>${t('percentages')}</h2><p>${t('progressRule')}</p>
+  return `<section class="panel skillRow"><h2>${t('percentages')}</h2>
  ${Object.keys(percentSkills)
    .map(
      (
        id,
      ) => `<div class="line record"><div><b>${id} · ${percentTitle(id)}</b><small>${percentStatus(id)}</small></div>
- <div class="row">${['A', 'B'].map((v) => btn('open:' + id + ':' + v + ':challenge', v + ' · ' + t(percentReached(state, id, v) ? 'reached' : 'missingCase'))).join('')}</div></div>`,
+ <div class="row">${['A', 'B'].map((v) => btn('open:' + id + ':' + v + ':challenge', progressVariantLabel(v, percentReached(state, id, v)))).join('')}</div></div>`,
    )
    .join('')}
  ${
@@ -9848,13 +9856,13 @@ function patternsView() {
  </div></div>`;
 }
 function patternProgress() {
-  return `<section class="panel skillRow"><h2>${t('patterns')}</h2><p>${t('progressRule')}</p>
+  return `<section class="panel skillRow"><h2>${t('patterns')}</h2>
  ${patternIds
    .map(
      (
        id,
      ) => `<div class="line record"><div><b>${id} · ${patternTitle(id)}</b><small>${f3Status(id)}</small></div>
- <div class="row">${['A', 'B'].map((v) => btn('f3open:' + id + ':' + v + ':challenge', v + ' · ' + t(patternReached(state, id, v) ? 'reached' : 'missingCase'))).join('')}</div></div>`,
+ <div class="row">${['A', 'B'].map((v) => btn('f3open:' + id + ':' + v + ':challenge', progressVariantLabel(v, patternReached(state, id, v)))).join('')}</div></div>`,
    )
    .join('')}
  ${state.patterns.cases
@@ -11612,7 +11620,7 @@ function tripProgress() {
      const slots = tripSlots(state, id);
      return `<div class="record"><div class="line"><b>${id} · ${tripTitle(id)}</b>${id === '4.1' ? say('Logros compartidos con el duelo', 'Shared with the showdown') : t(tripStatus(id))}</div>
  ${id === '2.3' ? `<p>${slots.filter((v) => tripDone(state, id, v)).length}/3 · ${say('Se necesitan los tres casos sin ayuda.', 'All three cases must be solved independently.')}</p>` : ''}
- <div class="row">${slots.map((v) => tripOpen(id, v, 'challenge', tripSlotName(id, v, 'challenge') + ' · ' + (id === '4.1' ? t('challenge') : t(tripDone(state, id, v) ? 'reached' : 'missingCase')))).join('')}</div></div>`;
+ <div class="row">${slots.map((v) => tripOpen(id, v, 'challenge', progressVariantLabel(v, tripDone(state, id, v), tripSlotName(id, v, 'challenge')))).join('')}</div></div>`;
    })
    .join('')}
  <p>${t('pending')}</p>
@@ -11678,7 +11686,7 @@ function tripView() {
  <h1>${tripTitle(c.id)}</h1>${seenLab ? `<p>${labWarning()}</p>` : repeated ? `<p>${say('Ya has visto estos datos en Aprende. Este caso es de práctica. Usa «Otro caso» para demostrar autonomía.', 'You have seen these data in Learn. This is practice. Use “New case” to work independently.')}</p>` : ''}<p>${x.prompt}</p>${tripArt(c, d, x)}${x.ask ? `<p><b>${x.ask}</b></p>` : ''}
  ${
    !ready
-     ? `${writing('estimate', x.predict + ' ' + say('Puedes citar la página del cuaderno.', 'A notebook reference is enough.'), c.prediction)}<div class="row">${btn('f4predict', t('resume'), 'primary')}${btn('f4unsure', say('Aún no lo sé', 'Not sure yet'))}</div>`
+     ? `${writing('estimate', x.predict + ' ' + say('Puedes citar la página del cuaderno.', 'A notebook reference is enough.'), c.prediction)}<div class="row">${btn('f4predict', comparingDeposits(c) ? say('Ver las tablas', 'Show tables') : t('resume'), 'primary')}${btn('f4unsure', say('Aún no lo sé', 'Not sure yet'))}</div>`
      : `${c.prediction && c.prediction !== '?' ? `<p class="savedText">${say('Predicción', 'Prediction')} · ${esc(c.prediction)}</p>` : ''}
  ${learn ? '' : tripAnswers(c, d, x)}
  <div class="support">
@@ -11694,7 +11702,7 @@ function tripView() {
  ${learn && c.model ? tripOpen(c.id, c.v, 'practice', t('practice')) : ''}
  ${ok ? tripNext(c) : ''}</div></div>
  ${pack ? `<h2>${say('Mi recomendación', 'My recommendation')} · ${profileLabel(d, c.profile)}</h2>${picks('f4prefer', ['A', 'B', 'none'], tripLabel, c.preferences[c.profile])}${preferenceReview(c, d)}` : ''}
- ${comparingDeposits(c) && (ok || c.model) ? `<p class="savedText"><strong>${say('Vuelve a tu predicción', 'Revisit your prediction')}</strong> · ${say('Contrástala con los saldos que has obtenido. ¿Qué mantendrías o cambiarías?', 'Compare it with your balances. What would you keep or change?')}</p>` : ''}
+ ${comparingDeposits(c) && c.prediction !== '?' && (ok || c.model) ? `<p class="savedText"><strong>${say('Vuelve a tu predicción', 'Revisit your prediction')}</strong> · ${say('Contrástala con los saldos que has obtenido. ¿Qué mantendrías o cambiarías?', 'Compare it with your balances. What would you keep or change?')}</p>` : ''}
  <p>${x.reflect}</p>${writing('memo', t('note'), c.notes[c.profile])}<small>${t('privacy')}</small>`
  }
  <div id="format" role="alert"></div>${keypad(true)}
@@ -12025,8 +12033,8 @@ function growthText(c, d) {
   return {
     prompt: predicting
       ? say(
-          'Los dos depósitos parten del mismo capital y ofrecen el mismo interés cada año. Uno calcula siempre los intereses sobre el dinero inicial. El otro reinvierte los intereses cada año.',
-          'Both deposits start with the same amount and pay the same interest each year. One always earns interest on the starting money. The other reinvests the interest each year.',
+          'Dos depósitos parten del mismo capital y ofrecen el mismo porcentaje anual. Uno calcula los intereses sobre el capital inicial. El otro los reinvierte cada año.',
+          'Two deposits start with the same amount and offer the same annual rate. One pays interest on the initial amount. The other reinvests the interest each year.',
         )
       : b
         ? savingQuestion()
@@ -12049,8 +12057,8 @@ function growthText(c, d) {
         savingPrecision(),
     predict: b
       ? say(
-          '¿Cuándo esperas que empiecen a diferenciarse los saldos? ¿Por qué?',
-          'When do you expect the balances to start differing? Why?',
+          'Antes de ver las tablas, ¿cuándo crees que empezarán a diferenciarse los saldos? ¿Por qué?',
+          'Before you see the tables, when do you think the balances will start to differ? Why?',
         )
       : say('¿Cuánto crees que habrá cuando termine el plazo?', 'How much do you expect when the term ends?'),
     fields,
@@ -13694,6 +13702,21 @@ function reviewStart(slot, label, cl = 'primary') {
     cl,
   );
 }
+function examRecommendations() {
+  const links = [
+    ['f3open:3.1:B:challenge', '3.1 B', say('Término general', 'General term')],
+    ['f3open:3.2:B:challenge', '3.2 B', say('Clasificar sucesiones', 'Classifying sequences')],
+    ['f4open:4.4:B:challenge', '4.4 B', say('Interés simple y compuesto', 'Simple and compound interest')],
+  ];
+  return novaBox(
+    say('Nova te recomienda', 'Nova recommends'),
+    `<p>${say(
+      'Antes del examen, prueba estas tres actividades opcionales. Puedes hacerlas aunque ya tengas las 15 destrezas.',
+      'Try these three optional activities before the exam. You can do them even if you’ve mastered all 15 skills.',
+    )}</p>
+    <div class="row">${links.map(([action, id, label]) => btn(action, id + ' · ' + label, 'soft')).join('')}</div>`,
+  );
+}
 function examView() {
   const r = state.review,
     quick = r.sessions.quick,
@@ -13728,7 +13751,8 @@ function examView() {
    <div class="row">${btn('errors', say('Elegir práctica', 'Choose practice') + icon('arrow'), 'primary inicioBtn')}</div>
   </div>
  </div>
- ${mockHubSection()}</div>`;
+ ${mockHubSection()}
+ ${examRecommendations()}</div>`;
 }
 function issueLabel(kind) {
   return {
@@ -15708,11 +15732,20 @@ function mockInput(el) {
 
 function mockOpenSkill(skillId) {
   const m = state.review.mocks;
-  if (m.reportModel) m.returnTo = `${m.reportModel}:${m.reportIndex}`;
-  if (skillId.startsWith('1.')) state.route = 'space';
-  else if (skillId.startsWith('2.')) state.route = 'travel';
-  else if (skillId.startsWith('3.')) state.route = 'patterns';
-  else state.route = 'shopping';
+  m.returnTo = `${m.reportModel}:${m.reportIndex}`;
+  // La variante sigue el contenido de la pregunta, no la letra del simulacro.
+  // En 2.3 ambos modelos piden calcular una relación inversa.
+  const variant = {
+    '1.1': 'B', '1.3': m.reportModel === 'B' ? 'B' : 'A',
+    '2.1': 'B', '2.2': m.reportModel, '2.3': 'B1',
+    '3.1': 'B', '3.2': 'B', '3.3': 'B', '4.4': 'B',
+  }[skillId] || 'A';
+  const [bank, open] = skillId.startsWith('1.')
+    ? [state.space, openPercent]
+    : skillId.startsWith('3.') ? [state.patterns, openPattern] : [state.trip, openTrip];
+  const last = bank.cases.findLast((c) => c.id === skillId && c.v === variant && c.mode === 'practice');
+  // Retomar el borrador o la corrección. Solo renovar una práctica ya resuelta.
+  open(state, skillId, variant, 'practice', last?.attempts.at(-1)?.ok === true);
 }
 
 function mockAction(action, a, b) {
@@ -15813,7 +15846,8 @@ function mockAction(action, a, b) {
       return { top: true };
     }
     case 'm7skill':
-      if (!MOCK_SKILLS.includes(a)) return { invalid: true };
+      if (state.route !== 'mockReport' || !m.reportModel || m.drafts[m.reportModel] || !MOCK_SKILLS.includes(a))
+        return { invalid: true };
       mockOpenSkill(a);
       return { top: true };
     case 'm7returnReport': {
@@ -16769,11 +16803,11 @@ function pilotProgressDetail() {
       ? 'working'
       : 'zero';
   return `<section class="panel">${tag('4.1 · ' + t('topic'))}
-    <h2>${t('skill')}</h2><b>${t(status)}</b><p>${t('progressRule')}</p>
+    <h2>${t('skill')}</h2><b>${t(status)}</b>
     ${skill.evidence
       .map(
-        (v) => `<div class="line record"><div><b>${v} · ${t(v === 'A' ? 'lots' : 'loose')}</b>
-      <small>${t(achieved(state, v) ? 'reached' : 'missingCase')}</small></div>${btn('variant:' + v, t('challenge') + icon('arrow'))}</div>`,
+        (v) => `<div class="line record"><div><b>${t(v === 'A' ? 'lots' : 'loose')}</b>
+      <small>${progressVariantLabel(v, achieved(state, v))}</small></div>${btn('variant:' + v, (v === 'B' ? say('Practicar más', 'Extra practice') : t('challenge')) + icon('arrow'))}</div>`,
       )
       .join('')}
     <p>${t('pending')}</p>${
@@ -16781,7 +16815,7 @@ function pilotProgressDetail() {
         ? `<h3>${t('history')}</h3>${state.cases
             .map(
               (c, i) => `<div class="line record">
-    <div>${code(c)} · ${money(c.data.price)}<small>${t(independent(c) ? 'earned' : c.attempts.at(-1)?.ok ? 'done' : practiceMode(c) ? 'working' : 'missingCase')}</small></div>
+    <div>${code(c)} · ${money(c.data.price)}<small>${t(independent(c) ? 'earned' : c.attempts.at(-1)?.ok ? 'done' : 'working')}</small></div>
     ${btn('case:' + i, t(c.reviewed ? 'review' : 'resume'))}</div>`,
             )
             .reverse()
@@ -16983,6 +17017,7 @@ function progress() {
 
     <section>
       <h2 class="rwSectionTitle">${say('Progreso por espacios', 'Progress by space')}</h2>
+      <p class="small">${t('progressRule')}</p>
       <div class="inicioGrid">${spaceCardsHtml}</div>
     </section>
 
