@@ -244,6 +244,29 @@ export async function setStreakRewardCardsForClass({
   }
 }
 
+export async function setStickyCelebrateForClass({
+  db,
+  classId,
+  streakId,
+  stickyCelebrate,
+  alertFn = null,
+}) {
+  try {
+    const classRef = doc(db, `classes/${classId}`);
+    const snap = await getDoc(classRef);
+    if (!snap.exists()) return;
+    const data = snap.data();
+    const list = data.streakConfigs || [];
+    const updated = list.map((cfg) =>
+      cfg.id === streakId ? { ...cfg, stickyCelebrate: !!stickyCelebrate } : cfg
+    );
+    await updateDoc(classRef, { streakConfigs: updated });
+  } catch (err) {
+    console.error("setStickyCelebrateForClass error", err);
+    if (alertFn) alertFn("Could not update sticky celebration.");
+  }
+}
+
 export async function changeStudentStreakValue({
   db,
   classId,

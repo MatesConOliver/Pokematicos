@@ -11,6 +11,7 @@ import {
   changeStudentStreakValue,
   bulkChangeStreakValue,
   incrementLinkedStreakIfNeeded,
+  setStickyCelebrateForClass,
 } from "./streakService";
 import { getMadridISODate } from "../utils/streakResetUtils";
 import { grantStreakMaxRewardCards } from "./rewardService";
@@ -321,5 +322,314 @@ describe("streakService edit and auto-reset integration", () => {
       }
     );
     expect(batchCommitMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("setStickyCelebrateForClass", () => {
+  const sampleDb = { __mockDb: true };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    doc.mockImplementation((_db, path) => ({ path }));
+    updateDoc.mockResolvedValue();
+  });
+
+  test("enables sticky celebration, preserves all fields, order, legacy keys, and does not mutate input", async () => {
+    const first = {
+      id: "s1",
+      emoji: "🔥",
+      max: 5,
+      float: true,
+      stickyCelebrate: false,
+      rewardCardIds: ["card_1", "card_2"],
+      autoReset: { mode: "weekly", dayOfWeek: 3 },
+      legacyFlag: "keep-me",
+    };
+    const second = {
+      id: "s2",
+      emoji: "⭐",
+      max: 3,
+      float: false,
+      stickyCelebrate: true,
+      rewardCardIds: [],
+      autoReset: { mode: "monthly" },
+      customMeta: { note: "untouched" },
+    };
+    const originalConfigs = [first, second];
+    const snapshotBefore = JSON.parse(JSON.stringify(originalConfigs));
+    const expectedRef = { path: "classes/cls_1" };
+
+    getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ streakConfigs: originalConfigs }),
+    });
+    const alertFn = jest.fn();
+
+    await expect(
+      setStickyCelebrateForClass({
+        db: sampleDb,
+        classId: "cls_1",
+        streakId: "s1",
+        stickyCelebrate: true,
+        alertFn,
+      })
+    ).resolves.toBeUndefined();
+
+    expect(doc).toHaveBeenCalledTimes(1);
+    expect(doc).toHaveBeenCalledWith(sampleDb, "classes/cls_1");
+    expect(getDoc).toHaveBeenCalledTimes(1);
+    expect(getDoc).toHaveBeenCalledWith(expectedRef);
+    expect(updateDoc).toHaveBeenCalledTimes(1);
+    expect(updateDoc).toHaveBeenCalledWith(expectedRef, {
+      streakConfigs: [
+        {
+          id: "s1",
+          emoji: "🔥",
+          max: 5,
+          float: true,
+          stickyCelebrate: true,
+          rewardCardIds: ["card_1", "card_2"],
+          autoReset: { mode: "weekly", dayOfWeek: 3 },
+          legacyFlag: "keep-me",
+        },
+        {
+          id: "s2",
+          emoji: "⭐",
+          max: 3,
+          float: false,
+          stickyCelebrate: true,
+          rewardCardIds: [],
+          autoReset: { mode: "monthly" },
+          customMeta: { note: "untouched" },
+        },
+      ],
+    });
+    expect(originalConfigs).toEqual(snapshotBefore);
+    expect(alertFn).not.toHaveBeenCalled();
+  });
+
+  test("disables sticky celebration", async () => {
+    getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        streakConfigs: [
+          { id: "s1", emoji: "🔥", max: 5, stickyCelebrate: true },
+        ],
+      }),
+    });
+
+    await setStickyCelebrateForClass({
+      db: sampleDb,
+      classId: "cls_2",
+      streakId: "s1",
+      stickyCelebrate: false,
+      alertFn: jest.fn(),
+    });
+
+    expect(updateDoc).toHaveBeenCalledTimes(1);
+    expect(updateDoc).toHaveBeenCalledWith(
+      { path: "classes/cls_2" },
+      {
+        streakConfigs: [
+          { id: "s1", emoji: "🔥", max: 5, stickyCelebrate: false },
+        ],
+      }
+    );
+  });
+
+  test.each([
+    { raw: 1, expected: true },
+    { raw: "yes", expected: true },
+    { raw: {}, expected: true },
+    { raw: 0, expected: false },
+    { raw: "", expected: false },
+    { raw: null, expected: false },
+    { raw: undefined, expected: false },
+  ])("coerces stickyCelebrate=$raw to boolean $expected", async ({ raw, expected }) => {
+    getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        streakConfigs: [{ id: "s1", emoji: "🎯", max: 2, stickyCelebrate: !expected }],
+      }),
+    });
+
+    await setStickyCelebrateForClass({
+      db: sampleDb,
+      classId: "cls_3",
+      streakId: "s1",
+      stickyCelebrate: raw,
+      alertFn: jest.fn(),
+    });
+
+    expect(updateDoc).toHaveBeenCalledWith(
+      { path: "classes/cls_3" },
+      {
+        streakConfigs: [{ id: "s1", emoji: "🎯", max: 2, stickyCelebrate: expected }],
+      }
+    );
+  });
+
+  test("returns silently when class document does not exist", async () => {
+    getDoc.mockResolvedValue({
+      exists: () => false,
+    });
+    const alertFn = jest.fn();
+
+    await expect(
+      setStickyCelebrateForClass({
+        db: sampleDb,
+        classId: "missing_cls",
+        streakId: "s1",
+        stickyCelebrate: true,
+        alertFn,
+      })
+    ).resolves.toBeUndefined();
+
+    expect(getDoc).toHaveBeenCalledTimes(1);
+    expect(updateDoc).not.toHaveBeenCalled();
+    expect(alertFn).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    { label: "missing streakConfigs", data: {} },
+    { label: "empty streakConfigs", data: { streakConfigs: [] } },
+  ])("preserves write of empty array when class has $label", async ({ data }) => {
+    getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => data,
+    });
+
+    await setStickyCelebrateForClass({
+      db: sampleDb,
+      classId: "cls_empty",
+      streakId: "s1",
+      stickyCelebrate: true,
+      alertFn: jest.fn(),
+    });
+
+    expect(getDoc).toHaveBeenCalledTimes(1);
+    expect(updateDoc).toHaveBeenCalledTimes(1);
+    expect(updateDoc).toHaveBeenCalledWith(
+      { path: "classes/cls_empty" },
+      { streakConfigs: [] }
+    );
+  });
+
+  test("still writes unchanged configs when streakId does not match any entry", async () => {
+    const configs = [
+      { id: "s1", emoji: "🔥", max: 3, stickyCelebrate: false },
+      { id: "s2", emoji: "⚡", max: 4, stickyCelebrate: true },
+    ];
+    getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ streakConfigs: configs }),
+    });
+
+    await setStickyCelebrateForClass({
+      db: sampleDb,
+      classId: "cls_nomatch",
+      streakId: "does_not_exist",
+      stickyCelebrate: true,
+      alertFn: jest.fn(),
+    });
+
+    expect(updateDoc).toHaveBeenCalledTimes(1);
+    expect(updateDoc).toHaveBeenCalledWith(
+      { path: "classes/cls_nomatch" },
+      { streakConfigs: configs }
+    );
+  });
+
+  test("updates all entries when duplicate matching streak IDs exist", async () => {
+    getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        streakConfigs: [
+          { id: "dup", emoji: "🔥", max: 2, stickyCelebrate: false, legacy: 1 },
+          { id: "other", emoji: "⭐", max: 3, stickyCelebrate: false },
+          { id: "dup", emoji: "🚀", max: 5, stickyCelebrate: false, legacy: 2 },
+        ],
+      }),
+    });
+
+    await setStickyCelebrateForClass({
+      db: sampleDb,
+      classId: "cls_dup",
+      streakId: "dup",
+      stickyCelebrate: true,
+      alertFn: jest.fn(),
+    });
+
+    expect(updateDoc).toHaveBeenCalledTimes(1);
+    expect(updateDoc).toHaveBeenCalledWith(
+      { path: "classes/cls_dup" },
+      {
+        streakConfigs: [
+          { id: "dup", emoji: "🔥", max: 2, stickyCelebrate: true, legacy: 1 },
+          { id: "other", emoji: "⭐", max: 3, stickyCelebrate: false },
+          { id: "dup", emoji: "🚀", max: 5, stickyCelebrate: true, legacy: 2 },
+        ],
+      }
+    );
+  });
+
+  test("logs error, notifies user, skips updateDoc, and resolves when getDoc rejects", async () => {
+    const err = new Error("read failed");
+    const consoleSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    const alertFn = jest.fn();
+    getDoc.mockRejectedValue(err);
+
+    try {
+      await expect(
+        setStickyCelebrateForClass({
+          db: sampleDb,
+          classId: "cls_err_read",
+          streakId: "s1",
+          stickyCelebrate: true,
+          alertFn,
+        })
+      ).resolves.toBeUndefined();
+
+      expect(updateDoc).not.toHaveBeenCalled();
+      expect(consoleSpy).toHaveBeenCalledTimes(1);
+      expect(consoleSpy).toHaveBeenCalledWith("setStickyCelebrateForClass error", err);
+      expect(alertFn).toHaveBeenCalledTimes(1);
+      expect(alertFn).toHaveBeenCalledWith("Could not update sticky celebration.");
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  test("logs error, notifies user, and resolves when updateDoc rejects", async () => {
+    const err = new Error("write failed");
+    const consoleSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    const alertFn = jest.fn();
+    getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        streakConfigs: [{ id: "s1", emoji: "🔥", max: 3, stickyCelebrate: false }],
+      }),
+    });
+    updateDoc.mockRejectedValue(err);
+
+    try {
+      await expect(
+        setStickyCelebrateForClass({
+          db: sampleDb,
+          classId: "cls_err_write",
+          streakId: "s1",
+          stickyCelebrate: true,
+          alertFn,
+        })
+      ).resolves.toBeUndefined();
+
+      expect(updateDoc).toHaveBeenCalledTimes(1);
+      expect(consoleSpy).toHaveBeenCalledTimes(1);
+      expect(consoleSpy).toHaveBeenCalledWith("setStickyCelebrateForClass error", err);
+      expect(alertFn).toHaveBeenCalledTimes(1);
+      expect(alertFn).toHaveBeenCalledWith("Could not update sticky celebration.");
+    } finally {
+      consoleSpy.mockRestore();
+    }
   });
 });

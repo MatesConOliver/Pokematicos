@@ -42,6 +42,7 @@ import {
   deleteStreakTypeForClass,
   resetStudentStreak,
   setStreakRewardCardsForClass,
+  setStickyCelebrateForClass,
   bulkChangeStreakValue,
   bulkResetStreak,
   editStudentFloatWindow,
@@ -2066,22 +2067,15 @@ export default function App() {
           deleteStreakTypeForClass={(classId, streakId) =>
             deleteStreakTypeForClass({ db, classId, streakId, alertFn: notify, confirmFn: askConfirmation })
           }
-          setStickyCelebrateForClass={async (classId, streakId, stickyCelebrate) => {
-            try {
-              const classRef = doc(db, `classes/${classId}`);
-              const snap = await getDoc(classRef);
-              if (!snap.exists()) return;
-              const data = snap.data();
-              const list = data.streakConfigs || [];
-              const updated = list.map((cfg) =>
-                cfg.id === streakId ? { ...cfg, stickyCelebrate: !!stickyCelebrate } : cfg
-              );
-              await updateDoc(classRef, { streakConfigs: updated });
-            } catch (err) {
-              console.error("setStickyCelebrateForClass error", err);
-              notify("Could not update sticky celebration.");
-            }
-          }}
+          setStickyCelebrateForClass={(classId, streakId, stickyCelebrate) =>
+            setStickyCelebrateForClass({
+              db,
+              classId,
+              streakId,
+              stickyCelebrate,
+              alertFn: notify,
+            })
+          }
           setStreakRewardCardsForClass={(classId, streakId, cfg) =>
             setStreakRewardCardsForClass({
               db,
