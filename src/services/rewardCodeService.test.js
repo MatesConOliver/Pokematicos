@@ -1,5 +1,28 @@
-import { reconcileAndEnrichStudentHistory } from "./rewardCodeService";
-import { collection, doc, getDocs, updateDoc } from "firebase/firestore";
+import {
+  redeemRewardCode,
+  getActivityFromCatalogue,
+  hasStudentRedeemedActivity,
+  recordAndAwardAchievement,
+  addActivityToCatalogue,
+  bulkAddActivitiesToCatalogue,
+  updateActivityInCatalogue,
+  getActivityCatalogue,
+  deleteActivityFromCatalogue,
+  reconcileAndEnrichStudentHistory,
+} from "./rewardCodeService";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  writeBatch,
+  serverTimestamp,
+} from "firebase/firestore";
+import { generateRewardCode, decodeRewardCode } from "../utils/rewardCodeUtils";
+import { todayISODate } from "../utils/dateUtils";
 
 jest.mock("firebase/firestore", () => ({
   collection: jest.fn(),
@@ -13,6 +36,20 @@ jest.mock("firebase/firestore", () => ({
   serverTimestamp: jest.fn(() => "SERVER_TS"),
 }));
 
+const FIXED_NOW_ISO = "2026-03-16T12:00:00.000Z";
+const FIXED_TODAY = "2026-03-16";
+
+function deepClone(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (value instanceof Date) return new Date(value.getTime());
+  if (Array.isArray(value)) return value.map((item) => deepClone(item));
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = deepClone(v);
+  }
+  return out;
+}
+
 function makeSnapshot(items) {
   return {
     docs: items.map((item, idx) => ({
@@ -22,183 +59,1959 @@ function makeSnapshot(items) {
   };
 }
 
-describe("reconcileAndEnrichStudentHistory", () => {
+function makeDocSnap(data, id = "doc_id") {
+  if (data === null || data === undefined) {
+    return {
+      id,
+      exists: () => false,
+      data: () => undefined,
+    };
+  }
+  return {
+    id,
+    exists: () => true,
+    data: () => deepClone(data),
+  };
+}
+
+function createBatchRecorder({ failOnBatchIndex = null, error = new Error("Batch commit failed") } = {}) {
+  const batches = [];
+
+  writeBatch.mockImplementation(() => {
+    const batchIndex = batches.length;
+    const record = {
+      index: batchIndex,
+      sets: [],
+      updates: [],
+      deletes: [],
+      committed: false,
+      commitError: null,
+    };
+    batches.push(record);
+
+    return {
+      set: jest.fn((ref, data, options) => {
+        record.sets.push({
+          path: ref.path,
+          data: deepClone(data),
+          options: options ? deepClone(options) : undefined,
+        });
+      }),
+      update: jest.fn((ref, data) => {
+        record.updates.push({
+          path: ref.path,
+          data: deepClone(data),
+        });
+      }),
+      delete: jest.fn((ref) => {
+        record.deletes.push({ path: ref.path });
+      }),
+      commit: jest.fn(async () => {
+        if (failOnBatchIndex === batchIndex) {
+          record.commitError = error;
+          throw error;
+        }
+        record.committed = true;
+      }),
+    };
+  });
+
+  return batches;
+}
+
+function createWriteCaptures() {
+  const setCalls = [];
+  const updateCalls = [];
+  const deleteCalls = [];
+
+  setDoc.mockImplementation(async (ref, data, options) => {
+    setCalls.push({
+      path: ref.path,
+      data: deepClone(data),
+      options: options ? deepClone(options) : undefined,
+    });
+  });
+  updateDoc.mockImplementation(async (ref, data) => {
+    updateCalls.push({
+      path: ref.path,
+      data: deepClone(data),
+    });
+  });
+  deleteDoc.mockImplementation(async (ref) => {
+    deleteCalls.push({ path: ref.path });
+  });
+
+  return { setCalls, updateCalls, deleteCalls };
+}
+
+function makeCode(studentId, sourceId, activityId) {
+  return generateRewardCode(studentId, sourceId, activityId);
+}
+
+function makeComboCardFixtures() {
+  const baseCard = {
+    id: "card_alpha",
+    title: "Alpha Fox",
+    category: "points",
+    imageURL: "https://example.invalid/alpha.png",
+    imageURL2: "https://example.invalid/alpha2.png",
+  };
+  const comboPointsCard = {
+    id: "combo_pts",
+    title: "Alpha Duo",
+    category: "points",
+    points: 20,
+    imageURL: "https://example.invalid/combo.png",
+    combo: {
+      isCombo: true,
+      period: "week",
+      repeatMode: "per_period",
+      requirements: [{ cardId: "card_alpha", count: 1 }],
+    },
+  };
+  const comboRewardCard = {
+    id: "combo_rew",
+    title: "Golden Pass",
+    category: "rewards",
+    points: 50,
+    combo: {
+      isCombo: true,
+      period: "month",
+      repeatMode: "once",
+      requirements: [{ cardId: "card_alpha", count: 1 }],
+    },
+  };
+  const xpCard = {
+    id: "card_xp",
+    title: "XP Booster",
+    category: "experience",
+    multiplierBonus: 0.25,
+  };
+  return {
+    baseCard,
+    comboPointsCard,
+    comboRewardCard,
+    xpCard,
+    allCards: [baseCard, comboPointsCard, comboRewardCard, xpCard],
+  };
+}
+
+function routeDocs(docMap) {
+  getDoc.mockImplementation(async (ref) => {
+    if (Object.prototype.hasOwnProperty.call(docMap, ref.path)) {
+      const value = docMap[ref.path];
+      if (value instanceof Error) throw value;
+      return makeDocSnap(value, ref.path.split("/").pop());
+    }
+    return makeDocSnap(null, ref.path.split("/").pop());
+  });
+}
+
+function routeCollections(colMap) {
+  getDocs.mockImplementation(async (ref) => {
+    if (Object.prototype.hasOwnProperty.call(colMap, ref.path)) {
+      const value = colMap[ref.path];
+      if (value instanceof Error) throw value;
+      return makeSnapshot(value);
+    }
+    return makeSnapshot([]);
+  });
+}
+
+describe("rewardCodeService", () => {
+  let consoleErrorSpy;
+  let consoleWarnSpy;
+
   beforeEach(() => {
     jest.clearAllMocks();
     collection.mockImplementation((_db, path) => ({ path }));
     doc.mockImplementation((_db, path) => ({ path }));
+    serverTimestamp.mockImplementation(() => "SERVER_TS");
+    setDoc.mockResolvedValue(undefined);
     updateDoc.mockResolvedValue(undefined);
+    deleteDoc.mockResolvedValue(undefined);
+    consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    consoleWarnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
   });
 
-  test("resolves cardId from activityCatalogue when legacy achievement doc has no cardId", async () => {
-    getDocs.mockImplementation((ref) => {
-      if (ref.path.endsWith("/achievements")) {
-        return Promise.resolve(
-          makeSnapshot([
-            {
-              id: "math_quiz1",
-              sourceId: "math",
-              activityId: "quiz1",
-              activityName: "Fraction Quiz",
-              effectivePointsAwarded: 15,
-            },
-          ])
-        );
-      }
-      if (ref.path.endsWith("/activityCatalogue")) {
-        return Promise.resolve(
-          makeSnapshot([
-            {
-              id: "math_quiz1",
-              sourceId: "math",
-              activityId: "quiz1",
-              name: "Fraction Quiz",
-              rewardType: "both",
-              linkedCardId: "card_fraction_fox",
-              pointsAwarded: 15,
-            },
-          ])
-        );
-      }
-      return Promise.resolve(makeSnapshot([]));
-    });
-
-    const student = {
-      id: "student_1",
-      cards: [
-        {
-          id: "owned_1",
-          cardId: "card_fraction_fox",
-          title: "Fraction Fox",
-          obtainedFrom: "activity_math_quiz1",
-        },
-      ],
-      rewardsHistory: [
-        {
-          id: "hist_1",
-          type: "achievement",
-          sourceId: "math",
-          activityId: "quiz1",
-          activityName: "Fraction Quiz",
-          pointsAwarded: 15,
-          date: "2026-01-10T10:00:00.000Z",
-        },
-      ],
-    };
-
-    const result = await reconcileAndEnrichStudentHistory({
-      db: {},
-      classId: "class_1",
-      student,
-    });
-
-    expect(result).toHaveLength(1);
-    expect(result[0].cardId).toBe("card_fraction_fox");
-    expect(result[0].cardTitle).toBe("Fraction Fox");
-    expect(result[0].type).toBe("achievement_card");
-    expect(result[0].isCodeRedemption).toBe(true);
-    expect(updateDoc).toHaveBeenCalledTimes(1);
+  afterEach(() => {
+    jest.useRealTimers();
+    consoleErrorSpy.mockRestore();
+    consoleWarnSpy.mockRestore();
   });
 
-  test("does not attach a card to points-only activities even if catalogue has stale cardId", async () => {
-    getDocs.mockImplementation((ref) => {
-      if (ref.path.endsWith("/achievements")) {
-        return Promise.resolve(makeSnapshot([]));
+  describe("redeemRewardCode", () => {
+    test("returns missing required parameters when any core arg is absent", async () => {
+      const valid = { db: {}, classId: "c1", studentId: "s1", codeString: "PKM-TEST" };
+      for (const field of ["db", "classId", "studentId", "codeString"]) {
+        const res = await redeemRewardCode({ ...valid, [field]: undefined });
+        expect(res).toEqual({
+          success: false,
+          message: "Missing required parameters",
+        });
       }
-      if (ref.path.endsWith("/activityCatalogue")) {
-        return Promise.resolve(
-          makeSnapshot([
-            {
-              id: "app_pts",
-              sourceId: "app",
-              activityId: "pts",
-              name: "Daily Practice",
-              rewardType: "points",
-              cardId: "stale_card",
-              pointsAwarded: 10,
-            },
-          ])
-        );
-      }
-      return Promise.resolve(makeSnapshot([]));
+      expect(getDoc).not.toHaveBeenCalled();
     });
 
-    const student = {
-      id: "student_2",
-      cards: [],
-      rewardsHistory: [
-        {
-          id: "hist_pts",
-          isCodeRedemption: true,
-          type: "achievement",
-          source: "app",
-          sourceId: "app",
-          activityId: "pts",
-          activityName: "Daily Practice",
+    test("rejects invalid or incomplete codes with decoded error", async () => {
+      const res = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_1",
+        codeString: "NOT-A-VALID-CODE",
+      });
+      expect(res.success).toBe(false);
+      expect(res.message).toBe("This code is invalid or incomplete.");
+      expect(res.error).toBeTruthy();
+      expect(getDoc).not.toHaveBeenCalled();
+    });
+
+    test("rejects a valid code belonging to another student", async () => {
+      const code = makeCode("stu_other", "MATH", "Q1");
+      const res = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_current",
+        codeString: code,
+      });
+      expect(res).toEqual({
+        success: false,
+        message: "This code belongs to another student.",
+      });
+      expect(getDoc).not.toHaveBeenCalled();
+    });
+
+    test("rejects when activity is not in catalogue or is inactive", async () => {
+      const code = makeCode("stu_1", "MATH", "Q1");
+      const decoded = decodeRewardCode(code);
+      const catPath = `classes/c1/activityCatalogue/${decoded.sourceId}_${decoded.activityId}`;
+
+      routeDocs({});
+      const missingRes = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_1",
+        codeString: code,
+      });
+      expect(missingRes).toEqual({
+        success: false,
+        message: "This activity is not registered.",
+      });
+
+      routeDocs({
+        [catPath]: { name: "Old Quiz", pointsAwarded: 10, rewardType: "points", isActive: false },
+      });
+      const inactiveRes = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_1",
+        codeString: code,
+      });
+      expect(inactiveRes).toEqual({
+        success: false,
+        message: "This activity is no longer available.",
+      });
+    });
+
+    test("redeems a points-only activity end-to-end with real generate/decode and never calls alertFn", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const code = makeCode("stu_1", "ALG", "EX1");
+      const decoded = decodeRewardCode(code);
+      const batches = createBatchRecorder();
+      const alertFn = jest.fn();
+
+      routeDocs({
+        [`classes/c1/activityCatalogue/${decoded.sourceId}_${decoded.activityId}`]: {
+          name: "Algebra Set 1",
+          description: "Linear equations",
+          pointsAwarded: 12.5,
+          rewardType: "points",
+          isActive: true,
+        },
+        "classes/c1/students/stu_1": {
+          currentPoints: 5,
+          multiplier: 1.2,
+          cards: [],
+          rewardsHistory: [{ id: "old_1", type: "reward", cost: 10, name: "Sticker" }],
+        },
+      });
+
+      const res = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_1",
+        codeString: code,
+        alertFn,
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.message).toBe("Achievement successfully redeemed!");
+      expect(res.achievement.effectivePointsAwarded).toBe(15);
+      expect(batches).toHaveLength(1);
+      expect(batches[0].committed).toBe(true);
+      expect(batches[0].updates[0].data.currentPoints).toBe(20);
+      expect(batches[0].updates[0].data.rewardsHistory).toHaveLength(2);
+      expect(batches[0].updates[0].data.rewardsHistory[0]).toEqual({
+        id: "old_1",
+        type: "reward",
+        cost: 10,
+        name: "Sticker",
+      });
+      expect(alertFn).not.toHaveBeenCalled();
+      expect(getDocs).not.toHaveBeenCalled();
+    });
+
+    test("redeems a card-only activity and a combined activity with combo grants and unlocked rewards", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const { baseCard, allCards } = makeComboCardFixtures();
+      const batches = createBatchRecorder();
+
+      const cardCode = makeCode("stu_2", "GEO", "C1");
+      const cardDecoded = decodeRewardCode(cardCode);
+
+      routeDocs({
+        [`classes/c1/activityCatalogue/${cardDecoded.sourceId}_${cardDecoded.activityId}`]: {
+          name: "Geo Challenge",
+          pointsAwarded: 0,
+          rewardType: "card",
+          cardId: "card_alpha",
+          isActive: true,
+        },
+        "classes/c1/students/stu_2": {
+          currentPoints: 10,
+          multiplier: 1,
+          cards: [],
+          rewardsHistory: [],
+        },
+        "classes/c1/cards/card_alpha": baseCard,
+      });
+
+      const cardOnlyRes = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_2",
+        codeString: cardCode,
+        allCards: [baseCard],
+      });
+
+      expect(cardOnlyRes.success).toBe(true);
+      expect(cardOnlyRes.message).toBe('Achievement redeemed! Card "Alpha Fox" added to your collection.');
+      expect(cardOnlyRes.achievement.effectivePointsAwarded).toBe(0);
+      expect(batches[0].updates[0].data.rewardsHistory[0].type).toBe("card");
+
+      const bothCode = makeCode("stu_3", "STAT", "B1");
+      const bothDecoded = decodeRewardCode(bothCode);
+
+      routeDocs({
+        [`classes/c1/activityCatalogue/${bothDecoded.sourceId}_${bothDecoded.activityId}`]: {
+          name: "Stats Boss",
           pointsAwarded: 10,
-          cardId: null,
-          date: "2026-01-11T10:00:00.000Z",
+          rewardType: "both",
+          linkedCardId: "card_alpha",
+          isActive: true,
         },
-      ],
-    };
+        "classes/c1/students/stu_3": {
+          currentPoints: 100,
+          multiplier: 1,
+          cards: [{ id: "owned_xp", cardId: "card_xp", title: "XP Booster" }],
+          rewardsHistory: [],
+        },
+        "classes/c1/cards/card_alpha": baseCard,
+      });
 
-    const result = await reconcileAndEnrichStudentHistory({
-      db: {},
-      classId: "class_1",
-      student,
+      const bothRes = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_3",
+        codeString: bothCode,
+        allCards,
+      });
+
+      expect(bothRes.success).toBe(true);
+      expect(bothRes.message).toBe(
+        'Achievement redeemed! Card "Alpha Fox" added and combo unlocked: "Alpha Duo"; reward unlocked: "Golden Pass"!'
+      );
+      expect(bothRes.achievement.effectivePointsAwarded).toBe(12.5);
+      expect(bothRes.achievement.comboCards).toHaveLength(1);
+      expect(bothRes.achievement.comboCards[0].pointsGranted).toBe(25);
+      expect(bothRes.achievement.unlockedComboRewards).toHaveLength(1);
+      expect(bothRes.achievement.unlockedComboRewards[0].cardId).toBe("combo_rew");
+      expect(batches[1].updates[0].data.currentPoints).toBe(137.5);
+      expect(batches[1].updates[0].data.comboClaims.combo_pts.everClaimed).toBe(true);
+      expect(batches[1].updates[0].data.comboClaims.combo_rew.everClaimed).toBe(true);
     });
 
-    expect(result).toHaveLength(1);
-    expect(result[0].cardId).toBeNull();
-    expect(result[0].type).toBe("achievement");
-    expect(updateDoc).not.toHaveBeenCalled();
+    test("blocks duplicate redemption when points-only or when card is already owned", async () => {
+      const code = makeCode("stu_1", "MATH", "DUP");
+      const decoded = decodeRewardCode(code);
+      const compId = `${decoded.sourceId}_${decoded.activityId}`;
+
+      routeDocs({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Duplicate Quiz",
+          pointsAwarded: 10,
+          rewardType: "points",
+          isActive: true,
+        },
+        [`classes/c1/students/stu_1/achievements/${compId}`]: { sourceId: decoded.sourceId },
+      });
+
+      const ptsRes = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_1",
+        codeString: code,
+      });
+      expect(ptsRes).toEqual({
+        success: false,
+        message: "You have already completed this activity and claimed its reward.",
+      });
+      expect(updateDoc).not.toHaveBeenCalled();
+
+      routeDocs({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Duplicate Card Quiz",
+          pointsAwarded: 10,
+          rewardType: "both",
+          cardId: "card_alpha",
+          isActive: true,
+        },
+        [`classes/c1/students/stu_1/achievements/${compId}`]: { sourceId: decoded.sourceId },
+        "classes/c1/students/stu_1": {
+          cards: [{ id: "own_1", cardId: "card_alpha", title: "Alpha Fox" }],
+          rewardsHistory: [],
+        },
+      });
+
+      const cardOwnedRes = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_1",
+        codeString: code,
+      });
+      expect(cardOwnedRes).toEqual({
+        success: false,
+        message: "You have already completed this activity and claimed its reward.",
+      });
+      expect(updateDoc).not.toHaveBeenCalled();
+    });
+
+    test("recovers missing card for already-redeemed activity with 0 base points and triggers combo grants", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const { baseCard, allCards } = makeComboCardFixtures();
+      const captures = createWriteCaptures();
+      const code = makeCode("stu_rec", "MATH", "REC1");
+      const decoded = decodeRewardCode(code);
+      const compId = `${decoded.sourceId}_${decoded.activityId}`;
+
+      routeDocs({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Recovery Quiz",
+          pointsAwarded: 30,
+          rewardType: "both",
+          cardId: "card_alpha",
+          isActive: true,
+        },
+        [`classes/c1/students/stu_rec/achievements/${compId}`]: { sourceId: decoded.sourceId },
+        "classes/c1/students/stu_rec": {
+          currentPoints: 50,
+          multiplier: 1,
+          cards: [{ id: "existing_1", cardId: "other_card", title: "Other" }],
+          comboClaims: {
+            old_combo: { everClaimed: true, lastPeriodKey: "2026-01", periodKeys: ["2026-01"] },
+          },
+          rewardsHistory: [
+            { id: "h_other", type: "reward", cost: 5, name: "Pen" },
+            { id: "h_rec", name: "Recovery Quiz", pointsAwarded: 30 },
+          ],
+        },
+        "classes/c1/cards/card_alpha": baseCard,
+      });
+      routeCollections({
+        "classes/c1/cards": allCards,
+      });
+
+      const res = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_rec",
+        codeString: code,
+        allCards: null,
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.message).toBe(
+        'Reward card "Alpha Fox" added and combo unlocked: "Alpha Duo"; reward unlocked: "Golden Pass"!'
+      );
+      expect(res.achievement.cardId).toBe("card_alpha");
+      expect(res.achievement.cardName).toBe("Alpha Fox");
+      expect(res.achievement.effectivePointsAwarded).toBe(20);
+      expect(getDocs).toHaveBeenCalledTimes(1);
+      expect(captures.updateCalls).toHaveLength(1);
+      const payload = captures.updateCalls[0].data;
+      expect(payload.currentPoints).toBe(70); // 50 + 0 (no re-award of 30) + 20 (combo)
+      expect(payload.cards.find((c) => c.cardId === "card_alpha").pointsGranted).toBe(0);
+      expect(payload.cards.find((c) => c.cardId === "other_card")).toBeDefined();
+      expect(payload.comboClaims.old_combo).toEqual({
+        everClaimed: true,
+        lastPeriodKey: "2026-01",
+        periodKeys: ["2026-01"],
+      });
+      expect(payload.comboClaims.combo_pts.everClaimed).toBe(true);
+      expect(payload.comboClaims.combo_rew.everClaimed).toBe(true);
+      expect(payload.rewardsHistory[1]).toEqual(
+        expect.objectContaining({
+          id: "h_rec",
+          cardId: "card_alpha",
+          cardTitle: "Alpha Fox",
+          source: decoded.sourceId,
+          sourceId: decoded.sourceId,
+          activityId: decoded.activityId,
+          activityName: "Recovery Quiz",
+          isCodeRedemption: true,
+        })
+      );
+    });
+
+    test("recovery without combos omits currentPoints update and enriches history matched by sourceId/activityId", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const captures = createWriteCaptures();
+      const code = makeCode("stu_rec2", "MATH", "REC2");
+      const decoded = decodeRewardCode(code);
+      const compId = `${decoded.sourceId}_${decoded.activityId}`;
+
+      routeDocs({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Recovery Simple",
+          pointsAwarded: 15,
+          rewardType: "card",
+          cardId: "card_solo",
+          isActive: true,
+        },
+        [`classes/c1/students/stu_rec2/achievements/${compId}`]: { sourceId: decoded.sourceId },
+        "classes/c1/students/stu_rec2": {
+          currentPoints: 40,
+          cards: [],
+          rewardsHistory: [
+            {
+              id: "h_match",
+              sourceId: decoded.sourceId,
+              activityId: decoded.activityId,
+              activityName: "Old Name",
+            },
+          ],
+        },
+        "classes/c1/cards/card_solo": { name: "Solo Card Name" },
+      });
+
+      const res = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_rec2",
+        codeString: code,
+        allCards: [{ id: "card_solo", title: "Solo Card Name" }],
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.message).toBe('Reward card "Solo Card Name" added to your collection!');
+      expect(res.achievement.effectivePointsAwarded).toBe(0);
+      expect(captures.updateCalls[0].data).not.toHaveProperty("currentPoints");
+      expect(captures.updateCalls[0].data).not.toHaveProperty("comboClaims");
+      expect(captures.updateCalls[0].data.rewardsHistory[0].cardId).toBe("card_solo");
+      expect(captures.updateCalls[0].data.rewardsHistory[0].activityName).toBe("Recovery Simple");
+    });
+
+    test("recovery falls through to already-completed failure when student or card definition is missing", async () => {
+      const code = makeCode("stu_miss", "MATH", "MISS");
+      const decoded = decodeRewardCode(code);
+      const compId = `${decoded.sourceId}_${decoded.activityId}`;
+
+      // Student doc missing
+      routeDocs({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Missing Student Recovery",
+          rewardType: "card",
+          cardId: "card_missing",
+          isActive: true,
+        },
+        [`classes/c1/students/stu_miss/achievements/${compId}`]: { sourceId: decoded.sourceId },
+      });
+      const resNoStudent = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_miss",
+        codeString: code,
+      });
+      expect(resNoStudent).toEqual({
+        success: false,
+        message: "You have already completed this activity and claimed its reward.",
+      });
+
+      // Card definition doc missing
+      routeDocs({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Missing Card Recovery",
+          rewardType: "card",
+          cardId: "card_missing",
+          isActive: true,
+        },
+        [`classes/c1/students/stu_miss/achievements/${compId}`]: { sourceId: decoded.sourceId },
+        "classes/c1/students/stu_miss": { cards: [], rewardsHistory: [] },
+      });
+      const resNoCard = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_miss",
+        codeString: code,
+      });
+      expect(resNoCard).toEqual({
+        success: false,
+        message: "You have already completed this activity and claimed its reward.",
+      });
+      expect(updateDoc).not.toHaveBeenCalled();
+    });
+
+    test("proceeds as unredeemed when hasStudentRedeemedActivity fails to read Firestore (fail-open)", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const code = makeCode("stu_err", "MATH", "FO1");
+      const decoded = decodeRewardCode(code);
+      const compId = `${decoded.sourceId}_${decoded.activityId}`;
+      const batches = createBatchRecorder();
+
+      routeDocs({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Fail-Open Quiz",
+          pointsAwarded: 10,
+          rewardType: "points",
+          isActive: true,
+        },
+        [`classes/c1/students/stu_err/achievements/${compId}`]: new Error("Transient read error"),
+        "classes/c1/students/stu_err": {
+          currentPoints: 0,
+          cards: [],
+          rewardsHistory: [],
+        },
+      });
+
+      const res = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_err",
+        codeString: code,
+      });
+
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "hasStudentRedeemedActivity error:",
+        expect.any(Error)
+      );
+      expect(res.success).toBe(true);
+      expect(batches).toHaveLength(1);
+      expect(batches[0].committed).toBe(true);
+    });
+
+    test("catches errors thrown during achievement recording and returns failure payload", async () => {
+      const code = makeCode("stu_fail", "MATH", "ERR");
+      const decoded = decodeRewardCode(code);
+      const compId = `${decoded.sourceId}_${decoded.activityId}`;
+      createBatchRecorder({ failOnBatchIndex: 0, error: new Error("Write rejected") });
+
+      routeDocs({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Failing Quiz",
+          pointsAwarded: 10,
+          rewardType: "points",
+          isActive: true,
+        },
+        "classes/c1/students/stu_fail": {
+          currentPoints: 0,
+          cards: [],
+          rewardsHistory: [],
+        },
+      });
+
+      const res = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_fail",
+        codeString: code,
+      });
+
+      expect(res).toEqual({
+        success: false,
+        message: "An error occurred while redeeming the code.",
+        error: "Write rejected",
+      });
+      expect(consoleErrorSpy).toHaveBeenCalledWith("redeemRewardCode error:", expect.any(Error));
+    });
   });
 
-  test("recovers missing achievement from subcollection and resolves card via obtainedFrom", async () => {
-    getDocs.mockImplementation((ref) => {
-      if (ref.path.endsWith("/achievements")) {
-        return Promise.resolve(
-          makeSnapshot([
-            {
-              id: "geo_puzzle2",
-              sourceId: "geo",
-              activityId: "puzzle2",
-              activityName: "Triangle Quest",
-              pointsAwarded: 20,
-              redeemedAt: "2026-01-12T12:00:00.000Z",
+  describe("getActivityFromCatalogue", () => {
+    test("returns null without querying when required parameters are missing", async () => {
+      expect(await getActivityFromCatalogue({ db: null, classId: "c1", sourceId: "M", activityId: "A" })).toBeNull();
+      expect(await getActivityFromCatalogue({ db: {}, classId: "", sourceId: "M", activityId: "A" })).toBeNull();
+      expect(await getActivityFromCatalogue({ db: {}, classId: "c1", sourceId: "", activityId: "A" })).toBeNull();
+      expect(await getActivityFromCatalogue({ db: {}, classId: "c1", sourceId: "M", activityId: "" })).toBeNull();
+      expect(getDoc).not.toHaveBeenCalled();
+    });
+
+    test("returns snap.data() for existing composite document and null when missing", async () => {
+      routeDocs({
+        "classes/c1/activityCatalogue/MATH_Q1": { sourceId: "MATH", activityId: "Q1", name: "Quiz 1" },
+      });
+
+      const found = await getActivityFromCatalogue({
+        db: {},
+        classId: "c1",
+        sourceId: "MATH",
+        activityId: "Q1",
+      });
+      expect(found).toEqual({ sourceId: "MATH", activityId: "Q1", name: "Quiz 1" });
+      expect(found).not.toHaveProperty("id");
+
+      const missing = await getActivityFromCatalogue({
+        db: {},
+        classId: "c1",
+        sourceId: "MATH",
+        activityId: "MISSING",
+      });
+      expect(missing).toBeNull();
+    });
+
+    test("logs error and returns null when Firestore read fails", async () => {
+      routeDocs({
+        "classes/c1/activityCatalogue/MATH_ERR": new Error("Permission denied"),
+      });
+
+      const result = await getActivityFromCatalogue({
+        db: {},
+        classId: "c1",
+        sourceId: "MATH",
+        activityId: "ERR",
+      });
+      expect(result).toBeNull();
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "getActivityFromCatalogue error:",
+        expect.any(Error)
+      );
+    });
+  });
+
+  describe("hasStudentRedeemedActivity", () => {
+    test("returns false without querying when required parameters are missing", async () => {
+      expect(
+        await hasStudentRedeemedActivity({ db: null, classId: "c1", studentId: "s1", sourceId: "M", activityId: "A" })
+      ).toBe(false);
+      expect(
+        await hasStudentRedeemedActivity({ db: {}, classId: "c1", studentId: "", sourceId: "M", activityId: "A" })
+      ).toBe(false);
+      expect(getDoc).not.toHaveBeenCalled();
+    });
+
+    test("returns true when achievement exists and false when missing", async () => {
+      routeDocs({
+        "classes/c1/students/s1/achievements/MATH_Q1": { sourceId: "MATH", activityId: "Q1" },
+      });
+
+      expect(
+        await hasStudentRedeemedActivity({ db: {}, classId: "c1", studentId: "s1", sourceId: "MATH", activityId: "Q1" })
+      ).toBe(true);
+      expect(
+        await hasStudentRedeemedActivity({ db: {}, classId: "c1", studentId: "s1", sourceId: "MATH", activityId: "Q2" })
+      ).toBe(false);
+    });
+
+    test("logs error and returns false when Firestore read fails", async () => {
+      routeDocs({
+        "classes/c1/students/s1/achievements/MATH_ERR": new Error("Network down"),
+      });
+
+      expect(
+        await hasStudentRedeemedActivity({ db: {}, classId: "c1", studentId: "s1", sourceId: "MATH", activityId: "ERR" })
+      ).toBe(false);
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "hasStudentRedeemedActivity error:",
+        expect.any(Error)
+      );
+    });
+  });
+
+  describe("recordAndAwardAchievement", () => {
+    test("throws Student not found before committing (and calls writeBatch upfront)", async () => {
+      const batches = createBatchRecorder();
+      routeDocs({});
+
+      await expect(
+        recordAndAwardAchievement({
+          db: {},
+          classId: "c1",
+          studentId: "stu_missing",
+          sourceId: "MATH",
+          activityId: "Q1",
+          activity: { name: "Quiz", pointsAwarded: 10, rewardType: "points" },
+        })
+      ).rejects.toThrow("Student not found");
+
+      expect(batches).toHaveLength(1);
+      expect(batches[0].committed).toBe(false);
+      expect(batches[0].sets).toHaveLength(0);
+      expect(batches[0].updates).toHaveLength(0);
+    });
+
+    test("throws Card not found before committing when reward card document is missing", async () => {
+      const batches = createBatchRecorder();
+      routeDocs({
+        "classes/c1/students/stu_1": { currentPoints: 10, cards: [], rewardsHistory: [] },
+      });
+
+      await expect(
+        recordAndAwardAchievement({
+          db: {},
+          classId: "c1",
+          studentId: "stu_1",
+          sourceId: "MATH",
+          activityId: "Q1",
+          activity: { name: "Card Quiz", pointsAwarded: 10, rewardType: "both", cardId: "ghost_card" },
+          allCards: [],
+        })
+      ).rejects.toThrow("Card not found: ghost_card");
+
+      expect(batches).toHaveLength(1);
+      expect(batches[0].committed).toBe(false);
+    });
+
+    test("applies float window and XP card multipliers with rounding and preserves unrelated fields", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const batches = createBatchRecorder();
+      const { xpCard } = makeComboCardFixtures();
+
+      routeDocs({
+        "classes/c1/students/stu_mult": {
+          name: "Synthetic Student",
+          currentPoints: 10.1,
+          multiplier: 1.0,
+          customFlag: "keep-me",
+          streaks: {
+            s1: {
+              floatWindows: [{ start: FIXED_TODAY, end: FIXED_TODAY, multiplierBonus: 0.1 }],
             },
-          ])
-        );
-      }
-      if (ref.path.endsWith("/activityCatalogue")) {
-        return Promise.resolve(makeSnapshot([]));
-      }
-      return Promise.resolve(makeSnapshot([]));
-    });
-
-    const student = {
-      id: "student_3",
-      cards: [
-        {
-          id: "owned_2",
-          cardId: "card_triangle",
-          title: "Triangle Titan",
-          obtainedFrom: "activity_geo_puzzle2",
+          },
+          cards: [{ id: "own_xp", cardId: "card_xp", title: "XP Booster" }],
+          rewardsHistory: [{ id: "prev", type: "reward", cost: 3, name: "Eraser" }],
         },
-      ],
-      rewardsHistory: [],
-    };
+      });
+      routeCollections({
+        "classes/c1/cards": [xpCard],
+      });
 
-    const result = await reconcileAndEnrichStudentHistory({
-      db: {},
-      classId: "class_1",
-      student,
+      // Base 1.0 + float 0.1 + XP 0.25 = 1.35 -> 7 * 1.35 = 9.45
+      const result = await recordAndAwardAchievement({
+        db: {},
+        classId: "c1",
+        studentId: "stu_mult",
+        sourceId: "MATH",
+        activityId: "M1",
+        activity: { name: "Mult Quiz", description: "Desc", pointsAwarded: 7, rewardType: "points" },
+        allCards: null,
+      });
+
+      expect(todayISODate()).toBe(FIXED_TODAY);
+      expect(getDocs).toHaveBeenCalledTimes(1);
+      expect(result.effectivePointsAwarded).toBe(9.45);
+      expect(batches[0].committed).toBe(true);
+      const studentUpdate = batches[0].updates[0];
+      expect(studentUpdate.path).toBe("classes/c1/students/stu_mult");
+      expect(Object.keys(studentUpdate.data).sort()).toEqual(["currentPoints", "rewardsHistory"]);
+      expect(studentUpdate.data.currentPoints).toBe(19.55);
+      expect(studentUpdate.data.rewardsHistory).toHaveLength(2);
+      expect(studentUpdate.data.rewardsHistory[1]).toEqual(
+        expect.objectContaining({
+          type: "achievement",
+          name: "Mult Quiz",
+          title: "Mult Quiz",
+          activityName: "Mult Quiz",
+          activityDescription: "Desc",
+          source: "MATH",
+          sourceId: "MATH",
+          activityId: "M1",
+          pointsAwarded: 9.45,
+          date: FIXED_NOW_ISO,
+          isCodeRedemption: true,
+        })
+      );
     });
 
-    expect(result).toHaveLength(1);
-    expect(result[0].cardId).toBe("card_triangle");
-    expect(result[0].cardTitle).toBe("Triangle Titan");
-    expect(result[0].type).toBe("achievement_card");
-    expect(updateDoc).toHaveBeenCalledTimes(1);
+    test("captures invocation-time batch.set payload proving achievement doc omits card/combo fields mutated after batch.set", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const { baseCard, allCards } = makeComboCardFixtures();
+      const batches = createBatchRecorder();
+
+      routeDocs({
+        "classes/c1/students/stu_combo": {
+          currentPoints: 5,
+          multiplier: 1,
+          cards: [],
+          rewardsHistory: [],
+        },
+        "classes/c1/cards/card_alpha": baseCard,
+      });
+
+      const returned = await recordAndAwardAchievement({
+        db: {},
+        classId: "c1",
+        studentId: "stu_combo",
+        sourceId: "STAT",
+        activityId: "C1",
+        activity: {
+          name: "Combo Trigger",
+          pointsAwarded: 10,
+          rewardType: "both",
+          rewardCardId: "card_alpha",
+        },
+        allCards,
+      });
+
+      expect(batches).toHaveLength(1);
+      expect(batches[0].committed).toBe(true);
+      expect(getDocs).not.toHaveBeenCalled();
+
+      // Returned object HAS card and combo metadata mutated after batch.set
+      expect(returned.cardId).toBe("card_alpha");
+      expect(returned.cardName).toBe("Alpha Fox");
+      expect(returned.comboCards).toHaveLength(1);
+      expect(returned.unlockedComboRewards).toHaveLength(1);
+
+      // Deep-cloned snapshot queued in batch.set at invocation time LACKS those fields
+      const achWrite = batches[0].sets.find(
+        (s) => s.path === "classes/c1/students/stu_combo/achievements/STAT_C1"
+      );
+      expect(achWrite).toBeDefined();
+      expect(achWrite.data).toEqual({
+        sourceId: "STAT",
+        activityId: "C1",
+        redeemedAt: "SERVER_TS",
+        pointsAwarded: 10,
+        effectivePointsAwarded: 10,
+        rewardType: "both",
+        activityName: "Combo Trigger",
+        activityDescription: "",
+      });
+      expect(achWrite.data).not.toHaveProperty("cardId");
+      expect(achWrite.data).not.toHaveProperty("cardName");
+      expect(achWrite.data).not.toHaveProperty("comboCards");
+      expect(achWrite.data).not.toHaveProperty("unlockedComboRewards");
+
+      // Subcollection write merges card metadata
+      const subCardWrite = batches[0].sets.find(
+        (s) => s.path === "classes/c1/students/stu_combo/cards/card_alpha"
+      );
+      expect(subCardWrite.options).toEqual({ merge: true });
+      expect(subCardWrite.data).toEqual(
+        expect.objectContaining({
+          cardId: "card_alpha",
+          obtainedAt: "SERVER_TS",
+          obtainedFrom: "activity_STAT_C1",
+          title: "Alpha Fox",
+        })
+      );
+
+      // Student update writes points (5 + 10 + 20 combo), cards, history, and comboClaims
+      expect(batches[0].updates[0].data.currentPoints).toBe(35);
+      expect(batches[0].updates[0].data.cards).toHaveLength(2);
+      expect(batches[0].updates[0].data.comboClaims).toBeDefined();
+    });
+
+    test("awards card when rewardType is omitted with legacy cardId and handles zero-point activity", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const batches = createBatchRecorder();
+
+      routeDocs({
+        "classes/c1/students/stu_leg": { currentPoints: 10, cards: [], rewardsHistory: [] },
+        "classes/c1/cards/card_leg": { name: "Legacy Card" },
+      });
+
+      const returned = await recordAndAwardAchievement({
+        db: {},
+        classId: "c1",
+        studentId: "stu_leg",
+        sourceId: "LEG",
+        activityId: "Z0",
+        activity: { name: "Legacy Zero", pointsAwarded: 0, cardId: "card_leg" },
+        allCards: [{ id: "card_leg", title: "Legacy Card" }],
+      });
+
+      expect(returned.rewardType).toBe("points");
+      expect(returned.cardId).toBe("card_leg");
+      expect(returned.cardName).toBe("Legacy Card");
+      expect(returned.effectivePointsAwarded).toBe(0);
+      expect(batches[0].updates[0].data.currentPoints).toBe(10);
+      expect(batches[0].updates[0].data.rewardsHistory[0].type).toBe("achievement_card");
+    });
+
+    test("produces NaN effectivePoints and wipes currentPoints to 0 via round2(NaN) when activity.pointsAwarded is undefined", async () => {
+      const batches = createBatchRecorder();
+      routeDocs({
+        "classes/c1/students/stu_nan": { currentPoints: 10, cards: [], rewardsHistory: [] },
+      });
+
+      const returned = await recordAndAwardAchievement({
+        db: {},
+        classId: "c1",
+        studentId: "stu_nan",
+        sourceId: "NAN",
+        activityId: "U1",
+        activity: { name: "No Points Field", rewardType: "points" },
+        allCards: [],
+      });
+
+      expect(returned.pointsAwarded).toBe(0);
+      expect(Number.isNaN(returned.effectivePointsAwarded)).toBe(true);
+      expect(batches[0].updates[0].data.currentPoints).toBe(0);
+      expect(Number.isNaN(batches[0].updates[0].data.rewardsHistory[0].pointsAwarded)).toBe(true);
+    });
+
+    test("logs error and rethrows when batch.commit fails", async () => {
+      const batches = createBatchRecorder({ failOnBatchIndex: 0, error: new Error("Commit boom") });
+      routeDocs({
+        "classes/c1/students/stu_boom": { currentPoints: 10, cards: [], rewardsHistory: [] },
+      });
+
+      await expect(
+        recordAndAwardAchievement({
+          db: {},
+          classId: "c1",
+          studentId: "stu_boom",
+          sourceId: "MATH",
+          activityId: "B1",
+          activity: { name: "Boom Quiz", pointsAwarded: 5, rewardType: "points" },
+          allCards: [],
+        })
+      ).rejects.toThrow("Commit boom");
+
+      expect(batches[0].committed).toBe(false);
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "recordAndAwardAchievement error:",
+        expect.any(Error)
+      );
+    });
+  });
+
+  describe("addActivityToCatalogue", () => {
+    test("validates required parameters, IDs, and card selection for card/both types", async () => {
+      await expect(addActivityToCatalogue({ db: null, classId: "c1", activity: {} })).rejects.toThrow(
+        "Missing required parameters"
+      );
+      await expect(addActivityToCatalogue({ db: {}, classId: "", activity: {} })).rejects.toThrow(
+        "Missing required parameters"
+      );
+      await expect(
+        addActivityToCatalogue({ db: {}, classId: "c1", activity: { sourceId: "M" } })
+      ).rejects.toThrow("sourceId and activityId are required");
+      await expect(
+        addActivityToCatalogue({
+          db: {},
+          classId: "c1",
+          activity: { sourceId: "M", activityId: "A1", rewardType: "card" },
+        })
+      ).rejects.toThrow("A card must be selected when reward type gives a card");
+      await expect(
+        addActivityToCatalogue({
+          db: {},
+          classId: "c1",
+          activity: { sourceId: "M", activityId: "A1", rewardType: "both" },
+        })
+      ).rejects.toThrow("A card must be selected when reward type gives a card");
+      expect(setDoc).not.toHaveBeenCalled();
+    });
+
+    test("writes defaults with merge: false and server timestamps", async () => {
+      const captures = createWriteCaptures();
+
+      await addActivityToCatalogue({
+        db: {},
+        classId: "c1",
+        activity: { sourceId: "MATH", activityId: "D1" },
+      });
+
+      expect(captures.setCalls).toHaveLength(1);
+      expect(captures.setCalls[0]).toEqual({
+        path: "classes/c1/activityCatalogue/MATH_D1",
+        data: {
+          sourceId: "MATH",
+          activityId: "D1",
+          name: "MATH/D1",
+          description: "",
+          pointsAwarded: 0,
+          rewardType: "points",
+          isActive: true,
+          createdAt: "SERVER_TS",
+          updatedAt: "SERVER_TS",
+        },
+        options: { merge: false },
+      });
+    });
+
+    test("handles explicit zero points, inactive flag, cardId inclusion/omission, and omitted rewardType quirk", async () => {
+      const captures = createWriteCaptures();
+
+      await addActivityToCatalogue({
+        db: {},
+        classId: "c1",
+        activity: {
+          sourceId: "M",
+          activityId: "C1",
+          name: "Card Reward",
+          description: "Bonus",
+          pointsAwarded: 0,
+          rewardType: "card",
+          cardId: "card_1",
+          isActive: false,
+        },
+      });
+      await addActivityToCatalogue({
+        db: {},
+        classId: "c1",
+        activity: {
+          sourceId: "M",
+          activityId: "P1",
+          rewardType: "points",
+          cardId: "ignored_card",
+        },
+      });
+      // Omitted rewardType defaults to "points" yet cardId !== "points" still writes cardId
+      await addActivityToCatalogue({
+        db: {},
+        classId: "c1",
+        activity: {
+          sourceId: "M",
+          activityId: "O1",
+          cardId: "leaked_card",
+        },
+      });
+
+      expect(captures.setCalls[0].data.cardId).toBe("card_1");
+      expect(captures.setCalls[0].data.isActive).toBe(false);
+      expect(captures.setCalls[1].data).not.toHaveProperty("cardId");
+      expect(captures.setCalls[2].data.rewardType).toBe("points");
+      expect(captures.setCalls[2].data.cardId).toBe("leaked_card");
+    });
+
+    test("logs error and rethrows when setDoc rejects", async () => {
+      setDoc.mockRejectedValue(new Error("Quota exceeded"));
+      await expect(
+        addActivityToCatalogue({
+          db: {},
+          classId: "c1",
+          activity: { sourceId: "M", activityId: "E1" },
+        })
+      ).rejects.toThrow("Quota exceeded");
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "addActivityToCatalogue error:",
+        expect.any(Error)
+      );
+    });
+  });
+
+  describe("bulkAddActivitiesToCatalogue", () => {
+    test("rejects missing, non-array, or empty activities input", async () => {
+      await expect(
+        bulkAddActivitiesToCatalogue({ db: null, classId: "c1", activities: [{}] })
+      ).rejects.toThrow("Missing required parameters for bulk upload");
+      await expect(
+        bulkAddActivitiesToCatalogue({ db: {}, classId: "c1", activities: null })
+      ).rejects.toThrow("Missing required parameters for bulk upload");
+      await expect(
+        bulkAddActivitiesToCatalogue({ db: {}, classId: "c1", activities: [] })
+      ).rejects.toThrow("Missing required parameters for bulk upload");
+    });
+
+    test("validates all rows before creating any batch", async () => {
+      const batches = createBatchRecorder();
+
+      await expect(
+        bulkAddActivitiesToCatalogue({
+          db: {},
+          classId: "c1",
+          activities: [
+            { sourceId: "OK", activityId: "1", pointsAwarded: 10 },
+            { sourceId: "BAD", activityId: "" },
+          ],
+        })
+      ).rejects.toThrow("Row 2: Source ID and Activity ID are required.");
+
+      await expect(
+        bulkAddActivitiesToCatalogue({
+          db: {},
+          classId: "c1",
+          activities: [
+            { sourceId: "OK", activityId: "1" },
+            { sourceId: "CARD", activityId: "NOID", rewardType: "both" },
+          ],
+        })
+      ).rejects.toThrow("Row 2 (CARD/NOID): Select a card for card rewards.");
+
+      expect(batches).toHaveLength(0);
+    });
+
+    test("normalizes whitespace, 6-char IDs, negative points, unknown rewardType, defaults, and merge: true", async () => {
+      const batches = createBatchRecorder();
+
+      const res = await bulkAddActivitiesToCatalogue({
+        db: {},
+        classId: "c1",
+        activities: [
+          {
+            sourceId: "  ABCDEFGH  ",
+            activityId: "  12345678  ",
+            name: "   ",
+            description: "  Trimmed  ",
+            pointsAwarded: -5,
+            rewardType: "mystery",
+            cardId: "should_be_dropped",
+          },
+          {
+            sourceId: "GEO",
+            activityId: "C2",
+            name: "Geo Card",
+            pointsAwarded: 0,
+            rewardType: "both",
+            cardId: "  card_g  ",
+            isActive: false,
+          },
+        ],
+      });
+
+      expect(res).toEqual({ count: 2 });
+      expect(batches).toHaveLength(1);
+      expect(batches[0].committed).toBe(true);
+      expect(batches[0].sets[0]).toEqual({
+        path: "classes/c1/activityCatalogue/ABCDEF_123456",
+        data: {
+          sourceId: "ABCDEF",
+          activityId: "123456",
+          name: "ABCDEF/123456",
+          description: "Trimmed",
+          pointsAwarded: 0,
+          rewardType: "points",
+          isActive: true,
+          createdAt: "SERVER_TS",
+          updatedAt: "SERVER_TS",
+        },
+        options: { merge: true },
+      });
+      expect(batches[0].sets[0].data).not.toHaveProperty("cardId");
+      expect(batches[0].sets[1].data).toEqual(
+        expect.objectContaining({
+          sourceId: "GEO",
+          activityId: "C2",
+          cardId: "card_g",
+          isActive: false,
+          rewardType: "both",
+          pointsAwarded: 0,
+        })
+      );
+    });
+
+    test.each([
+      [399, [399]],
+      [400, [400]],
+      [401, [400, 1]],
+      [801, [400, 400, 1]],
+    ])("splits %i activities across exact 400-doc chunk boundaries", async (total, expectedSizes) => {
+      const batches = createBatchRecorder();
+      const activities = Array.from({ length: total }, (_, idx) => ({
+        sourceId: "S1",
+        activityId: String(idx),
+        pointsAwarded: 1,
+        rewardType: "points",
+      }));
+
+      const res = await bulkAddActivitiesToCatalogue({
+        db: {},
+        classId: "c1",
+        activities,
+      });
+
+      expect(res).toEqual({ count: total });
+      expect(batches.map((b) => b.sets.length)).toEqual(expectedSizes);
+      expect(batches.every((b) => b.committed)).toBe(true);
+    });
+
+    test("leaves earlier chunk committed when an intermediate batch fails (non-atomic)", async () => {
+      const batches = createBatchRecorder({
+        failOnBatchIndex: 1,
+        error: new Error("Second chunk failed"),
+      });
+      const activities = Array.from({ length: 801 }, (_, idx) => ({
+        sourceId: "S1",
+        activityId: String(idx),
+        pointsAwarded: 1,
+        rewardType: "points",
+      }));
+
+      await expect(
+        bulkAddActivitiesToCatalogue({ db: {}, classId: "c1", activities })
+      ).rejects.toThrow("Second chunk failed");
+
+      expect(batches).toHaveLength(2); // Third chunk never created
+      expect(batches[0].committed).toBe(true);
+      expect(batches[0].sets).toHaveLength(400);
+      expect(batches[1].committed).toBe(false);
+      expect(batches[1].sets).toHaveLength(400);
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "bulkAddActivitiesToCatalogue error:",
+        expect.any(Error)
+      );
+    });
+  });
+
+  describe("updateActivityInCatalogue", () => {
+    test("validates required parameters", async () => {
+      await expect(
+        updateActivityInCatalogue({ db: null, classId: "c1", sourceId: "M", activityId: "A", updates: {} })
+      ).rejects.toThrow("Missing required parameters");
+      await expect(
+        updateActivityInCatalogue({ db: {}, classId: "c1", sourceId: "M", activityId: "A", updates: null })
+      ).rejects.toThrow("Missing required parameters");
+      expect(updateDoc).not.toHaveBeenCalled();
+    });
+
+    test("updates fields with serverTimestamp and clears cardId when switching to points-only", async () => {
+      const captures = createWriteCaptures();
+
+      await updateActivityInCatalogue({
+        db: {},
+        classId: "c1",
+        sourceId: "M",
+        activityId: "A1",
+        updates: { name: "Updated", rewardType: "points", cardId: "old_card" },
+      });
+      await updateActivityInCatalogue({
+        db: {},
+        classId: "c1",
+        sourceId: "M",
+        activityId: "A2",
+        updates: { rewardType: "card" }, // Does not enforce cardId on update
+      });
+
+      expect(captures.updateCalls[0]).toEqual({
+        path: "classes/c1/activityCatalogue/M_A1",
+        data: {
+          name: "Updated",
+          rewardType: "points",
+          cardId: null,
+          updatedAt: "SERVER_TS",
+        },
+      });
+      expect(captures.updateCalls[1]).toEqual({
+        path: "classes/c1/activityCatalogue/M_A2",
+        data: {
+          rewardType: "card",
+          updatedAt: "SERVER_TS",
+        },
+      });
+    });
+
+    test("logs error and rethrows on Firestore update failure", async () => {
+      updateDoc.mockRejectedValue(new Error("Update failed"));
+      await expect(
+        updateActivityInCatalogue({
+          db: {},
+          classId: "c1",
+          sourceId: "M",
+          activityId: "A1",
+          updates: { isActive: false },
+        })
+      ).rejects.toThrow("Update failed");
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "updateActivityInCatalogue error:",
+        expect.any(Error)
+      );
+    });
+  });
+
+  describe("getActivityCatalogue", () => {
+    test("returns empty array when db or classId is missing", async () => {
+      expect(await getActivityCatalogue({ db: null, classId: "c1" })).toEqual([]);
+      expect(await getActivityCatalogue({ db: {}, classId: "" })).toEqual([]);
+      expect(getDocs).not.toHaveBeenCalled();
+    });
+
+    test("returns activities mapped with document id", async () => {
+      routeCollections({
+        "classes/c1/activityCatalogue": [
+          { id: "M_1", sourceId: "M", activityId: "1", name: "One" },
+          { id: "M_2", sourceId: "M", activityId: "2", name: "Two" },
+        ],
+      });
+
+      const list = await getActivityCatalogue({ db: {}, classId: "c1" });
+      expect(list).toEqual([
+        { id: "M_1", sourceId: "M", activityId: "1", name: "One" },
+        { id: "M_2", sourceId: "M", activityId: "2", name: "Two" },
+      ]);
+    });
+
+    test("logs error and returns empty array when Firestore read fails", async () => {
+      routeCollections({
+        "classes/c1/activityCatalogue": new Error("Read failed"),
+      });
+
+      expect(await getActivityCatalogue({ db: {}, classId: "c1" })).toEqual([]);
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "getActivityCatalogue error:",
+        expect.any(Error)
+      );
+    });
+  });
+
+  describe("deleteActivityFromCatalogue", () => {
+    test("validates required parameters and deletes composite doc path", async () => {
+      const captures = createWriteCaptures();
+
+      await expect(
+        deleteActivityFromCatalogue({ db: {}, classId: "c1", sourceId: "M", activityId: "" })
+      ).rejects.toThrow("Missing required parameters");
+
+      await deleteActivityFromCatalogue({
+        db: {},
+        classId: "c1",
+        sourceId: "MATH",
+        activityId: "OLD",
+      });
+
+      expect(captures.deleteCalls).toEqual([{ path: "classes/c1/activityCatalogue/MATH_OLD" }]);
+    });
+
+    test("logs error and rethrows when deleteDoc fails", async () => {
+      deleteDoc.mockRejectedValue(new Error("Delete failed"));
+      await expect(
+        deleteActivityFromCatalogue({
+          db: {},
+          classId: "c1",
+          sourceId: "MATH",
+          activityId: "OLD",
+        })
+      ).rejects.toThrow("Delete failed");
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "deleteActivityFromCatalogue error:",
+        expect.any(Error)
+      );
+    });
+  });
+
+  describe("reconcileAndEnrichStudentHistory", () => {
+    test("resolves cardId from activityCatalogue when legacy achievement doc has no cardId", async () => {
+      getDocs.mockImplementation((ref) => {
+        if (ref.path.endsWith("/achievements")) {
+          return Promise.resolve(
+            makeSnapshot([
+              {
+                id: "math_quiz1",
+                sourceId: "math",
+                activityId: "quiz1",
+                activityName: "Fraction Quiz",
+                effectivePointsAwarded: 15,
+              },
+            ])
+          );
+        }
+        if (ref.path.endsWith("/activityCatalogue")) {
+          return Promise.resolve(
+            makeSnapshot([
+              {
+                id: "math_quiz1",
+                sourceId: "math",
+                activityId: "quiz1",
+                name: "Fraction Quiz",
+                rewardType: "both",
+                linkedCardId: "card_fraction_fox",
+                pointsAwarded: 15,
+              },
+            ])
+          );
+        }
+        return Promise.resolve(makeSnapshot([]));
+      });
+
+      const student = {
+        id: "student_1",
+        cards: [
+          {
+            id: "owned_1",
+            cardId: "card_fraction_fox",
+            title: "Fraction Fox",
+            obtainedFrom: "activity_math_quiz1",
+          },
+        ],
+        rewardsHistory: [
+          {
+            id: "hist_1",
+            type: "achievement",
+            sourceId: "math",
+            activityId: "quiz1",
+            activityName: "Fraction Quiz",
+            pointsAwarded: 15,
+            date: "2026-01-10T10:00:00.000Z",
+          },
+        ],
+      };
+
+      const result = await reconcileAndEnrichStudentHistory({
+        db: {},
+        classId: "class_1",
+        student,
+      });
+
+      expect(result).toHaveLength(1);
+      expect(result[0].cardId).toBe("card_fraction_fox");
+      expect(result[0].cardTitle).toBe("Fraction Fox");
+      expect(result[0].type).toBe("achievement_card");
+      expect(result[0].isCodeRedemption).toBe(true);
+      expect(updateDoc).toHaveBeenCalledTimes(1);
+    });
+
+    test("does not attach a card to points-only activities even if catalogue has stale cardId", async () => {
+      getDocs.mockImplementation((ref) => {
+        if (ref.path.endsWith("/achievements")) {
+          return Promise.resolve(makeSnapshot([]));
+        }
+        if (ref.path.endsWith("/activityCatalogue")) {
+          return Promise.resolve(
+            makeSnapshot([
+              {
+                id: "app_pts",
+                sourceId: "app",
+                activityId: "pts",
+                name: "Daily Practice",
+                rewardType: "points",
+                cardId: "stale_card",
+                pointsAwarded: 10,
+              },
+            ])
+          );
+        }
+        return Promise.resolve(makeSnapshot([]));
+      });
+
+      const student = {
+        id: "student_2",
+        cards: [],
+        rewardsHistory: [
+          {
+            id: "hist_pts",
+            isCodeRedemption: true,
+            type: "achievement",
+            source: "app",
+            sourceId: "app",
+            activityId: "pts",
+            activityName: "Daily Practice",
+            pointsAwarded: 10,
+            cardId: null,
+            date: "2026-01-11T10:00:00.000Z",
+          },
+        ],
+      };
+
+      const result = await reconcileAndEnrichStudentHistory({
+        db: {},
+        classId: "class_1",
+        student,
+      });
+
+      expect(result).toHaveLength(1);
+      expect(result[0].cardId).toBeNull();
+      expect(result[0].type).toBe("achievement");
+      expect(updateDoc).not.toHaveBeenCalled();
+    });
+
+    test("recovers missing achievement from subcollection and resolves card via obtainedFrom", async () => {
+      getDocs.mockImplementation((ref) => {
+        if (ref.path.endsWith("/achievements")) {
+          return Promise.resolve(
+            makeSnapshot([
+              {
+                id: "geo_puzzle2",
+                sourceId: "geo",
+                activityId: "puzzle2",
+                activityName: "Triangle Quest",
+                pointsAwarded: 20,
+                redeemedAt: "2026-01-12T12:00:00.000Z",
+              },
+            ])
+          );
+        }
+        if (ref.path.endsWith("/activityCatalogue")) {
+          return Promise.resolve(makeSnapshot([]));
+        }
+        return Promise.resolve(makeSnapshot([]));
+      });
+
+      const student = {
+        id: "student_3",
+        cards: [
+          {
+            id: "owned_2",
+            cardId: "card_triangle",
+            title: "Triangle Titan",
+            obtainedFrom: "activity_geo_puzzle2",
+          },
+        ],
+        rewardsHistory: [],
+      };
+
+      const result = await reconcileAndEnrichStudentHistory({
+        db: {},
+        classId: "class_1",
+        student,
+      });
+
+      expect(result).toHaveLength(1);
+      expect(result[0].cardId).toBe("card_triangle");
+      expect(result[0].cardTitle).toBe("Triangle Titan");
+      expect(result[0].type).toBe("achievement_card");
+      expect(updateDoc).toHaveBeenCalledTimes(1);
+    });
+
+    test("returns existing history or empty array when required params are missing", async () => {
+      const existing = [{ id: "h1", type: "reward", cost: 5 }];
+      expect(
+        await reconcileAndEnrichStudentHistory({
+          db: null,
+          classId: "c1",
+          student: { id: "s1", rewardsHistory: existing },
+        })
+      ).toBe(existing);
+      expect(
+        await reconcileAndEnrichStudentHistory({ db: {}, classId: "c1", student: {} })
+      ).toEqual([]);
+      expect(getDocs).not.toHaveBeenCalled();
+    });
+
+    test("handles empty history and preserves regular store rewards without writing", async () => {
+      routeCollections({});
+      const storeReward = { id: "store_1", type: "reward", cost: 25, name: "Homework Pass" };
+
+      expect(
+        await reconcileAndEnrichStudentHistory({
+          db: {},
+          classId: "c1",
+          student: { id: "s_empty", cards: [], rewardsHistory: [] },
+        })
+      ).toEqual([]);
+      expect(
+        await reconcileAndEnrichStudentHistory({
+          db: {},
+          classId: "c1",
+          student: { id: "s_store", cards: [], rewardsHistory: [storeReward] },
+        })
+      ).toEqual([storeReward]);
+      expect(updateDoc).not.toHaveBeenCalled();
+    });
+
+    test("matches legacy entries via obtainedFrom, cardId, owned card obtainedFrom, and name (Try 2–5)", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      routeCollections({
+        "classes/c1/students/s_match/achievements": [
+          {
+            id: "math_q_2",
+            sourceId: "math",
+            activityId: "q_2",
+            activityName: "Quadratics Part 2",
+            effectivePointsAwarded: 12,
+            redeemedAt: {
+              toDate: () => new Date("2026-02-01T09:00:00.000Z"),
+              toMillis: () => 1769936400000,
+            },
+          },
+          {
+            id: "bio_cell",
+            sourceId: "bio",
+            activityId: "cell",
+            activityName: "Cell Lab",
+            cardId: "card_cell",
+            pointsAwarded: 0,
+          },
+        ],
+        "classes/c1/activityCatalogue": [
+          {
+            id: "hist_ww",
+            sourceId: "hist",
+            activityId: "ww",
+            name: "Timeline Match",
+            rewardType: "both",
+            cardId: "card_time",
+            pointsAwarded: 18,
+          },
+        ],
+      });
+
+      const student = {
+        id: "s_match",
+        cards: [
+          { id: "oc1", cardId: "card_owned_ref", title: "Owned Ref Card", obtainedFrom: "activity_hist_ww" },
+        ],
+        rewardsHistory: [
+          { id: "t2", obtainedFrom: "activity_math_q_2", customNote: "keep" }, // Try 2 with underscore in activityId
+          { id: "t3", type: "card", cardId: "card_cell" }, // Try 3 by cardId + zero points + no cost
+          { id: "t4", type: "card", cardId: "card_owned_ref" }, // Try 4 via owned card's obtainedFrom
+          { id: "t5", name: "  timeline match  ", redeemedAt: 1770000000000 }, // Try 5 case-insensitive name
+          { id: "t6_title_only", title: "  timeline match  ", redeemedAt: 1770000000000 }, // title-only not classified as isCode
+        ],
+      };
+
+      const result = await reconcileAndEnrichStudentHistory({
+        db: {},
+        classId: "c1",
+        student,
+      });
+
+      expect(result).toHaveLength(5);
+      expect(result[0]).toEqual(
+        expect.objectContaining({
+          id: "t2",
+          sourceId: "math",
+          activityId: "q_2",
+          activityName: "Quadratics Part 2",
+          pointsAwarded: 12,
+          customNote: "keep",
+          date: "2026-02-01T09:00:00.000Z",
+          isCodeRedemption: true,
+        })
+      );
+      expect(result[1]).toEqual(
+        expect.objectContaining({
+          id: "t3",
+          sourceId: "bio",
+          activityId: "cell",
+          cardId: "card_cell",
+          pointsAwarded: 0,
+          type: "achievement_card",
+        })
+      );
+      expect(result[2]).toEqual(
+        expect.objectContaining({
+          id: "t4",
+          sourceId: "hist",
+          activityId: "ww",
+          activityName: "Timeline Match",
+          pointsAwarded: 18,
+        })
+      );
+      expect(result[3]).toEqual(
+        expect.objectContaining({
+          id: "t5",
+          sourceId: "hist",
+          activityId: "ww",
+          cardId: "card_time",
+          date: new Date(1770000000000).toISOString(),
+        })
+      );
+      expect(result[4]).toEqual({
+        id: "t6_title_only",
+        title: "  timeline match  ",
+        redeemedAt: 1770000000000,
+      });
+      expect(updateDoc).toHaveBeenCalledTimes(1);
+    });
+
+    test("classifies costless legacy history entry as code redemption and does not trigger updateDoc for cardTitle/type-only diffs", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      routeCollections({
+        "classes/c1/students/s_quirk/achievements": [],
+        "classes/c1/activityCatalogue": [],
+      });
+
+      // Entry without cost is treated as code redemption
+      const costlessRes = await reconcileAndEnrichStudentHistory({
+        db: {},
+        classId: "c1",
+        student: {
+          id: "s_quirk",
+          cards: [],
+          rewardsHistory: [{ id: "no_cost", name: "Manual Gift" }],
+        },
+      });
+      expect(costlessRes[0].isCodeRedemption).toBe(true);
+      expect(costlessRes[0].source).toBe("Code");
+      expect(updateDoc).toHaveBeenCalledTimes(1);
+
+      jest.clearAllMocks();
+      collection.mockImplementation((_db, path) => ({ path }));
+      doc.mockImplementation((_db, path) => ({ path }));
+      routeCollections({
+        "classes/c1/students/s_title/achievements": [],
+        "classes/c1/activityCatalogue": [],
+      });
+
+      // Already has matching source, activityName, pointsAwarded, isCodeRedemption, cardId
+      // Only cardTitle and type would change -> hasChanges stays false!
+      const titleOnlyRes = await reconcileAndEnrichStudentHistory({
+        db: {},
+        classId: "c1",
+        student: {
+          id: "s_title",
+          cards: [{ id: "c_own", cardId: "card_x", title: "Card X Title" }],
+          rewardsHistory: [
+            {
+              id: "h_x",
+              isCodeRedemption: true,
+              type: "achievement",
+              source: "MATH",
+              activityName: "Quiz X",
+              pointsAwarded: 5,
+              cardId: "card_x",
+              date: FIXED_NOW_ISO,
+            },
+          ],
+        },
+      });
+
+      expect(titleOnlyRes[0].cardTitle).toBe("Card X Title");
+      expect(titleOnlyRes[0].type).toBe("achievement_card");
+      expect(updateDoc).not.toHaveBeenCalled();
+    });
+
+    test("recovers achievements and orphan activity cards (steps 5 & 6) and is idempotent on repeat run", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      routeCollections({
+        "classes/c1/students/s_idem/achievements": [
+          {
+            id: "sci_lab1",
+            sourceId: "sci",
+            activityId: "lab1",
+            activityName: "Lab 1",
+            effectivePointsAwarded: 14,
+            redeemedAt: {
+              toDate: () => new Date("2026-02-05T10:00:00.000Z"),
+              toMillis: () => 1770285600000,
+            },
+          },
+        ],
+        "classes/c1/activityCatalogue": [
+          {
+            id: "art_draw1",
+            sourceId: "art",
+            activityId: "draw1",
+            name: "Sketch Challenge",
+            pointsAwarded: 9,
+          },
+        ],
+      });
+
+      const student = {
+        id: "s_idem",
+        cards: [
+          {
+            id: "orphan_1",
+            cardId: "card_art",
+            title: "Brush",
+            obtainedFrom: "activity_art_draw1",
+            grantedAt: "2026-02-06T11:00:00.000Z",
+          },
+          {
+            id: "orphan_2",
+            cardId: "card_nocat",
+            title: "Mystery Card",
+            obtainedFrom: "activity_ext_x1",
+            pointsGranted: 0,
+          },
+        ],
+        rewardsHistory: [],
+      };
+
+      const firstRun = await reconcileAndEnrichStudentHistory({
+        db: {},
+        classId: "c1",
+        student,
+      });
+
+      expect(firstRun).toHaveLength(3);
+      expect(firstRun.find((h) => h.id === "ach_sci_lab1")).toEqual(
+        expect.objectContaining({
+          source: "sci",
+          pointsAwarded: 14,
+          redeemedAt: 1770285600000,
+          date: "2026-02-05T10:00:00.000Z",
+        })
+      );
+      expect(firstRun.find((h) => h.id === "card_orphan_1")).toEqual(
+        expect.objectContaining({
+          activityName: "Sketch Challenge",
+          pointsAwarded: 9,
+          cardId: "card_art",
+          date: "2026-02-06T11:00:00.000Z",
+        })
+      );
+      expect(firstRun.find((h) => h.id === "card_orphan_2")).toEqual(
+        expect.objectContaining({
+          activityName: "Mystery Card",
+          pointsAwarded: 0,
+          cardId: "card_nocat",
+          date: FIXED_NOW_ISO,
+        })
+      );
+      expect(updateDoc).toHaveBeenCalledTimes(1);
+
+      updateDoc.mockClear();
+      const secondRun = await reconcileAndEnrichStudentHistory({
+        db: {},
+        classId: "c1",
+        student: { ...student, rewardsHistory: firstRun },
+      });
+
+      expect(secondRun).toHaveLength(3);
+      expect(updateDoc).not.toHaveBeenCalled();
+    });
+
+    test("returns enriched history with console.warn when backfill updateDoc fails, and falls back on read error", async () => {
+      routeCollections({
+        "classes/c1/students/s_warn/achievements": [
+          {
+            id: "eng_r1",
+            sourceId: "eng",
+            activityId: "r1",
+            activityName: "Reading 1",
+            pointsAwarded: 8,
+          },
+        ],
+      });
+      updateDoc.mockRejectedValue(new Error("Write blocked"));
+
+      const enriched = await reconcileAndEnrichStudentHistory({
+        db: {},
+        classId: "c1",
+        student: { id: "s_warn", cards: [], rewardsHistory: [] },
+      });
+
+      expect(enriched).toHaveLength(1);
+      expect(enriched[0].id).toBe("ach_eng_r1");
+      expect(consoleWarnSpy).toHaveBeenCalledWith(
+        "Could not backfill enriched rewardsHistory to Firestore:",
+        expect.any(Error)
+      );
+
+      // Read failure fallback returns original rewardsHistory (or [])
+      const original = [{ id: "orig_1", name: "Keep" }];
+      routeCollections({
+        "classes/c1/students/s_fail/achievements": new Error("Read failed"),
+      });
+      const fallback = await reconcileAndEnrichStudentHistory({
+        db: {},
+        classId: "c1",
+        student: { id: "s_fail", rewardsHistory: original },
+      });
+      expect(fallback).toBe(original);
+      expect(
+        await reconcileAndEnrichStudentHistory({
+          db: {},
+          classId: "c1",
+          student: { id: "s_fail" },
+        })
+      ).toEqual([]);
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        "reconcileAndEnrichStudentHistory error:",
+        expect.any(Error)
+      );
+    });
   });
 });
