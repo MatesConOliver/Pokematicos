@@ -9,6 +9,7 @@ import BulkGiveModal from "./components/cards/BulkGiveModal";
 import FeedbackDialog from "./components/common/FeedbackDialog";
 import StreakFormModal from "./components/classes/StreakFormModal";
 import ClassFlagModal from "./components/classes/ClassFlagModal";
+import ClassTextPromptModal from "./components/classes/ClassTextPromptModal";
 import RewardCardPickerModal from "./components/classes/RewardCardPickerModal";
 import FloatScheduleModal from "./components/classes/FloatScheduleModal";
 import FloatWindowEditModal from "./components/classes/FloatWindowEditModal";
@@ -86,6 +87,7 @@ import useBackgroundManager from "./hooks/useBackgroundManager";
 import useClassData from "./hooks/useClassData";
 import useAuthMode from "./hooks/useAuthMode";
 import useActionFeedback from "./hooks/useActionFeedback";
+import usePromiseDialog from "./hooks/usePromiseDialog";
 import useStudentRequests from "./hooks/useStudentRequests";
 /**
  * Pokemáticos — Firestore + Storage (main application shell)
@@ -144,12 +146,34 @@ export default function App() {
   // ----- UI -----
   const [studentFilter, setStudentFilter] = useState("");
   const [cardPreview, setCardPreview] = useState(null);
-  const [streakFormRequest, setStreakFormRequest] = useState(null);
-  const [rewardPickerRequest, setRewardPickerRequest] = useState(null);
-  const [scheduleRequest, setScheduleRequest] = useState(null);
+  const {
+    request: streakFormRequest,
+    open: openStreakForm,
+    update: updateStreakForm,
+    resolve: resolveStreakForm,
+  } = usePromiseDialog();
+  const {
+    request: rewardPickerRequest,
+    open: openRewardPicker,
+    update: updateRewardPicker,
+    resolve: resolveRewardCardSelection,
+  } = usePromiseDialog();
+  const {
+    request: scheduleRequest,
+    open: openFloatSchedule,
+    resolve: resolveFloatSchedule,
+  } = usePromiseDialog();
   const [floatWindowEditRequest, setFloatWindowEditRequest] = useState(null);
-  const [classRenameRequest, setClassRenameRequest] = useState(null);
-  const [classArchiveRequest, setClassArchiveRequest] = useState(null);
+  const {
+    request: classRenameRequest,
+    open: openClassRename,
+    resolve: resolveClassRename,
+  } = usePromiseDialog();
+  const {
+    request: classArchiveRequest,
+    open: openClassArchive,
+    resolve: resolveClassArchiveUrl,
+  } = usePromiseDialog();
   const [showClassFlagModal, setShowClassFlagModal] = useState(false);
   const [viewFlag, setViewFlag] = useState("A");
   const appliedFlagClassRef = useRef(null);
@@ -362,62 +386,37 @@ export default function App() {
   );
 
   function requestStreakForm(initial = {}) {
-    return new Promise((resolve) => {
-      setStreakFormRequest({
-        initial,
-        rewardCardIds: Array.isArray(initial.rewardCardIds) ? initial.rewardCardIds : [],
-        resolve,
-        title: initial.id ? "Edit streak" : "Create streak",
-        toggleRewardCard: (cardId) => {
-          setStreakFormRequest((current) => {
-            if (!current) return current;
-            const rewardCardIds = current.rewardCardIds.includes(cardId)
-              ? current.rewardCardIds.filter((id) => id !== cardId)
-              : [...current.rewardCardIds, cardId];
-            return { ...current, rewardCardIds };
-          });
-        },
-      });
+    return openStreakForm({
+      initial,
+      rewardCardIds: Array.isArray(initial.rewardCardIds) ? initial.rewardCardIds : [],
+      title: initial.id ? "Edit streak" : "Create streak",
+      toggleRewardCard: (cardId) => {
+        updateStreakForm((current) => {
+          const rewardCardIds = current.rewardCardIds.includes(cardId)
+            ? current.rewardCardIds.filter((id) => id !== cardId)
+            : [...current.rewardCardIds, cardId];
+          return { ...current, rewardCardIds };
+        });
+      },
     });
-  }
-
-  function resolveStreakForm(value) {
-    streakFormRequest?.resolve(value);
-    setStreakFormRequest(null);
   }
 
   function requestRewardCardSelection(defaultIds = []) {
-    return new Promise((resolve) => {
-      setRewardPickerRequest({
-        selectedIds: [...defaultIds],
-        resolve,
-        toggleCard: (cardId) => {
-          setRewardPickerRequest((current) => {
-            if (!current) return current;
-            const selectedIds = current.selectedIds.includes(cardId)
-              ? current.selectedIds.filter((id) => id !== cardId)
-              : [...current.selectedIds, cardId];
-            return { ...current, selectedIds };
-          });
-        },
-      });
+    return openRewardPicker({
+      selectedIds: [...defaultIds],
+      toggleCard: (cardId) => {
+        updateRewardPicker((current) => {
+          const selectedIds = current.selectedIds.includes(cardId)
+            ? current.selectedIds.filter((id) => id !== cardId)
+            : [...current.selectedIds, cardId];
+          return { ...current, selectedIds };
+        });
+      },
     });
-  }
-
-  function resolveRewardCardSelection(value) {
-    rewardPickerRequest?.resolve(value);
-    setRewardPickerRequest(null);
   }
 
   function requestFloatSchedule(initial) {
-    return new Promise((resolve) => {
-      setScheduleRequest({ ...initial, resolve });
-    });
-  }
-
-  function resolveFloatSchedule(value) {
-    scheduleRequest?.resolve(value);
-    setScheduleRequest(null);
+    return openFloatSchedule({ ...initial });
   }
 
   function openFloatWindowEdit(cfg, student, editableWindow) {
@@ -459,25 +458,11 @@ export default function App() {
   }
 
   function requestClassRename(currentName = "") {
-    return new Promise((resolve) => {
-      setClassRenameRequest({ currentName, resolve });
-    });
-  }
-
-  function resolveClassRename(value) {
-    classRenameRequest?.resolve(value);
-    setClassRenameRequest(null);
+    return openClassRename({ currentName });
   }
 
   function requestClassArchiveUrl(className = "") {
-    return new Promise((resolve) => {
-      setClassArchiveRequest({ className, resolve });
-    });
-  }
-
-  function resolveClassArchiveUrl(value) {
-    classArchiveRequest?.resolve(value);
-    setClassArchiveRequest(null);
+    return openClassArchive({ className });
   }
 
   // ----- Guards -----
@@ -2229,70 +2214,32 @@ export default function App() {
       />
 
       {classRenameRequest && (
-        <div className="modal-backdrop" role="presentation">
-          <div className="feedback-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-class-title">
-            <h3 id="rename-class-title" style={{ marginTop: 0 }}>Rename class</h3>
-            <input
-              className="input"
-              defaultValue={classRenameRequest.currentName}
-              autoFocus
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  const nextValue = e.currentTarget.value;
-                  resolveClassRename(nextValue);
-                }
-              }}
-            />
-            <div className="feedback-dialog-actions" style={{ marginTop: 12 }}>
-              <button type="button" className="btn" onClick={() => resolveClassRename(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn primary"
-                onClick={(e) => {
-                  const input = e.currentTarget.parentElement?.previousElementSibling;
-                  resolveClassRename(input?.value ?? "");
-                }}
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        </div>
+        <ClassTextPromptModal
+          titleId="rename-class-title"
+          title="Rename class"
+          initialValue={classRenameRequest.currentName ?? ""}
+          confirmLabel="Save"
+          onCancel={() => resolveClassRename(null)}
+          onSubmit={resolveClassRename}
+        />
       )}
 
       {classArchiveRequest && (
-        <div className="modal-backdrop" role="presentation">
-          <div className="feedback-dialog" role="dialog" aria-modal="true" aria-labelledby="archive-class-title">
-            <h3 id="archive-class-title" style={{ marginTop: 0 }}>End class activity</h3>
-            <p className="muted">Enter the complete archive URL, including <strong>https://</strong>. Leaving it empty cancels the action.</p>
-            <input
-              className="input"
-              type="url"
-              placeholder="https://example.com/archive"
-              autoFocus
-              onKeyDown={(e) => {
-                if (e.key === "Enter") resolveClassArchiveUrl(e.currentTarget.value);
-              }}
-            />
-            <div className="feedback-dialog-actions" style={{ marginTop: 12 }}>
-              <button type="button" className="btn" onClick={() => resolveClassArchiveUrl(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn primary"
-                onClick={(e) => {
-                  const input = e.currentTarget.parentElement?.previousElementSibling;
-                  resolveClassArchiveUrl(input?.value ?? "");
-                }}
-              >
-                End activity
-              </button>
-            </div>
-          </div>
-        </div>
+        <ClassTextPromptModal
+          titleId="archive-class-title"
+          title="End class activity"
+          description={
+            <p className="muted">
+              Enter the complete archive URL, including <strong>https://</strong>. Leaving it empty cancels the action.
+            </p>
+          }
+          initialValue=""
+          inputType="url"
+          placeholder="https://example.com/archive"
+          confirmLabel="End activity"
+          onCancel={() => resolveClassArchiveUrl(null)}
+          onSubmit={resolveClassArchiveUrl}
+        />
       )}
     </div>
   );
