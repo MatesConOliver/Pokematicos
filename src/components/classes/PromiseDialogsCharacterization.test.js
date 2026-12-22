@@ -272,7 +272,7 @@ describe("Promise dialog flows characterization", () => {
     }
   });
 
-  test("characterizes pre-existing StreakFormModal reset of weekly autoReset when toggling reward cards", async () => {
+  test("preserves weekly autoReset and selected weekday when toggling reward cards in StreakFormModal", async () => {
     const h = createHarness();
     try {
       await h.mount();
@@ -298,18 +298,29 @@ describe("Promise dialog flows characterization", () => {
       expect(h.container.querySelector('select[name="autoResetMode"]').value).toBe("weekly");
       expect(h.container.querySelector('select[name="weeklyDay"]').value).toBe("3");
 
-      // Toggling a reward card produces a new request object, which currently triggers useEffect([request])
+      // Toggling a reward card must preserve autoReset mode and selected weekday
       const checkboxes = h.container.querySelectorAll('.reward-picker-option input[type="checkbox"]');
       await act(async () => {
-        checkboxes[0].click();
+        checkboxes[0].click(); // select c_b
       });
 
-      // Documented pre-existing behavior: resetMode reverts to initial ("none")
-      expect(h.container.querySelector('select[name="autoResetMode"]').value).toBe("none");
-      expect(h.container.querySelector('select[name="weeklyDay"]')).toBeNull();
+      expect(h.container.querySelector('select[name="autoResetMode"]').value).toBe("weekly");
+      expect(h.container.querySelector('select[name="weeklyDay"]').value).toBe("3");
 
-      await h.clickButton("Cancel");
-      await expect(promise).resolves.toBeNull();
+      await act(async () => {
+        h.container.querySelector("form.form-modal").dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true })
+        );
+      });
+
+      await expect(promise).resolves.toEqual({
+        emoji: "📚",
+        max: 4,
+        float: false,
+        stickyCelebrate: false,
+        rewardCardIds: ["c_b"],
+        autoReset: { mode: "weekly", dayOfWeek: 3 },
+      });
     } finally {
       await h.cleanup();
     }

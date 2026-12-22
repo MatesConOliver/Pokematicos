@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   WEEKLY_RESET_DAYS,
   normalizeAutoResetConfig,
@@ -11,13 +11,18 @@ export default function StreakFormModal({ request, cards, onClose, onSave }) {
   const [weeklyDay, setWeeklyDay] = useState(
     initialReset.mode === "weekly" ? initialReset.dayOfWeek : 0
   );
+  const isOpen = Boolean(request);
+  const requestResolve = request?.resolve ?? null;
+  const initialId = request?.initial?.id;
+  const initialAutoResetRef = useRef(initial.autoReset);
+  initialAutoResetRef.current = initial.autoReset;
 
   useEffect(() => {
-    if (!request) return;
-    const norm = normalizeAutoResetConfig(request.initial?.autoReset);
+    if (!isOpen) return;
+    const norm = normalizeAutoResetConfig(initialAutoResetRef.current);
     setResetMode(norm.mode);
     setWeeklyDay(norm.mode === "weekly" ? norm.dayOfWeek : 0);
-  }, [request]);
+  }, [isOpen, requestResolve, initialId]);
 
   if (!request) return null;
 
