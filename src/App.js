@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { doc, updateDoc, getDoc } from "firebase/firestore";
 import { db, storage, auth } from "./firebase";
-import LibrarySection from "./components/cards/LibrarySection";
+import CardLibrary from "./components/cards/CardLibrary";
 import CardEditModal from "./components/cards/CardEditModal";
 import CardPreviewModal from "./components/cards/CardPreviewModal";
 import EvolutionModal from "./components/cards/EvolutionModal";
@@ -1670,7 +1670,6 @@ export default function App() {
               activeClass={activeClass}
               activeClassId={activeClassId}
               cards={cards}
-              flagConfig={activeClass?.flagConfig}
               classTotalPoints={classTotalPoints}
               filteredStudents={filteredStudents}
               loadingStudents={loadingStudents}
@@ -1712,7 +1711,7 @@ export default function App() {
               onPromptPin={(st) => setProfileStudentId(st.id)}
             />
 
-            <LibrarySection
+            <CardLibrary
               key={activeClassId}
               mode={mode}
               cards={cards}

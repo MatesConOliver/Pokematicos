@@ -11,7 +11,6 @@ export default function StudentsPanel({
   activeClass,
   activeClassId,
   cards,
-  flagConfig,
   classTotalPoints,
   filteredStudents,
   loadingStudents,

@@ -3,7 +3,32 @@ import CardCreateForm from "./CardCreateForm";
 import LibraryCardRow from "./LibraryCardRow";
 import NoticeBoardPanel from "./NoticeBoardPanel";
 import StudyPanel from "./StudyPanel";
-import { isEvolutionCard } from "../../services/cardEvolutionService";
+import { getCardDisplayImage } from "../../utils/cardImageUtils";
+import { isEvolutionCard, isCardUnlockedForStudent } from "../../services/cardEvolutionService";
+import { isComboCard, evaluateComboProgress } from "../../services/cardComboService";
+
+function buildLibraryCardPreview(card, activeStudent, flagValue = "A") {
+  const isEvo = isEvolutionCard(card);
+  const isCombo = isComboCard(card);
+  const unlocked = isEvo ? isCardUnlockedForStudent(activeStudent, card) : false;
+  const comboClaimed =
+    isCombo && activeStudent
+      ? evaluateComboProgress({ student: activeStudent, comboCard: card }).isAlreadyClaimed
+      : false;
+  const isLockedPreview =
+    (card.category || "points") === "extra"
+      ? false
+      : isEvo
+      ? !unlocked
+      : isCombo
+      ? !comboClaimed
+      : true;
+  return {
+    ...card,
+    imageURL: getCardDisplayImage(card, flagValue, isLockedPreview),
+    isLibraryCard: true,
+  };
+}
 
 export const DEFAULT_LIBRARY_TAB = "notices";
 
@@ -95,6 +120,34 @@ export default function CardLibrary({
     });
     return map;
   }, [cards]);
+
+  const renderCardRows = (category) =>
+    loadingCards ? (
+      <div className="muted">Loading cards...</div>
+    ) : (
+      cards
+        .filter((card) => (card.category || "points") === category)
+        .map((card) => (
+          <LibraryCardRow
+            key={card.id}
+            c={card}
+            mode={mode}
+            flagValue={effectivePreviewFlag}
+            cardsById={cardsByIdMap}
+            activeStudent={activeStudent}
+            defaultCatalystCardId={defaultCatalystCardId}
+            childEvolutions={evolutionsByBaseCardId.get(card.id) || []}
+            onPreview={() =>
+              onPreviewCard(buildLibraryCardPreview(card, activeStudent, effectivePreviewFlag))
+            }
+            onGive={() => onOpenBulkGive(card)}
+            onEdit={() => onEditCard(card)}
+            onDelete={() => onDeleteCard(card.id)}
+            onDropCatalyst={onDropCatalyst}
+            onEvolve={onEvolve}
+          />
+        ))
+    );
 
   return (
     <aside style={{ border: "none", background: "transparent", padding: 0, height: "100%", display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
@@ -319,58 +372,12 @@ export default function CardLibrary({
           />
         ) : activeTab !== "rewards" ? (
           <div style={{ display: "grid" }}>
-            {loadingCards ? (
-              <div className="muted">Loading cards...</div>
-            ) : (
-              cards
-                .filter((card) => (card.category || "points") === activeTab)
-                .map((card) => (
-                  <LibraryCardRow
-                    key={card.id}
-                    c={card}
-                    mode={mode}
-                    flagValue={effectivePreviewFlag}
-                    cardsById={cardsByIdMap}
-                    activeStudent={activeStudent}
-                    defaultCatalystCardId={defaultCatalystCardId}
-                    childEvolutions={evolutionsByBaseCardId.get(card.id) || []}
-                    onPreview={() => onPreviewCard(card, effectivePreviewFlag)}
-                    onGive={() => onOpenBulkGive(card)}
-                    onEdit={() => onEditCard(card)}
-                    onDelete={() => onDeleteCard(card.id)}
-                    onDropCatalyst={onDropCatalyst}
-                    onEvolve={onEvolve}
-                  />
-                ))
-            )}
+            {renderCardRows(activeTab)}
           </div>
         ) : (
           <div style={{ display: "grid", gap: 10 }}>
             <div>
-              {loadingCards ? (
-                <div className="muted">Loading cards...</div>
-              ) : (
-                cards
-                  .filter((card) => (card.category || "points") === "rewards")
-                  .map((card) => (
-                    <LibraryCardRow
-                      key={card.id}
-                      c={card}
-                      mode={mode}
-                      flagValue={effectivePreviewFlag}
-                      cardsById={cardsByIdMap}
-                      activeStudent={activeStudent}
-                      defaultCatalystCardId={defaultCatalystCardId}
-                      childEvolutions={evolutionsByBaseCardId.get(card.id) || []}
-                      onPreview={() => onPreviewCard(card, effectivePreviewFlag)}
-                      onGive={() => onOpenBulkGive(card)}
-                      onEdit={() => onEditCard(card)}
-                      onDelete={() => onDeleteCard(card.id)}
-                      onDropCatalyst={onDropCatalyst}
-                      onEvolve={onEvolve}
-                    />
-                  ))
-              )}
+              {renderCardRows("rewards")}
             </div>
 
             {!loadingRewards && unmatchedLegacyRewards.length > 0 && (
