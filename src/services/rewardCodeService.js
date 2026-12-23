@@ -334,6 +334,75 @@ export async function hasStudentRedeemedActivity({
  * @param {Object} params.activity - Activity object from catalogue
  * @returns {Promise<Object>} Achievement record
  */
+const NON_NEGATIVE_DECIMAL_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+function normalizeActivityBasePoints(activity, cardIdHint) {
+  if (!activity || typeof activity !== "object") {
+    throw new Error("Invalid activity configuration: activity object is required.");
+  }
+
+  const rawPoints = activity.pointsAwarded;
+  const isMissing =
+    !Object.prototype.hasOwnProperty.call(activity, "pointsAwarded") ||
+    rawPoints === undefined ||
+    rawPoints === null ||
+    (typeof rawPoints === "string" && rawPoints.trim() === "");
+
+  const isCardOnlyWithValidCard =
+    activity.rewardType === "card" &&
+    typeof cardIdHint === "string" &&
+    cardIdHint.trim().length > 0;
+
+  if (isMissing) {
+    if (isCardOnlyWithValidCard) {
+      return 0;
+    }
+    throw new Error(
+      "Invalid activity configuration: pointsAwarded is required and must be a finite non-negative number."
+    );
+  }
+
+  if (typeof rawPoints === "number") {
+    if (!Number.isFinite(rawPoints) || rawPoints < 0) {
+      throw new Error(
+        "Invalid activity configuration: pointsAwarded must be a finite non-negative number."
+      );
+    }
+    return rawPoints === 0 ? 0 : rawPoints;
+  }
+
+  if (typeof rawPoints === "string") {
+    const trimmed = rawPoints.trim();
+    if (!NON_NEGATIVE_DECIMAL_RE.test(trimmed)) {
+      throw new Error(
+        "Invalid activity configuration: pointsAwarded must be a finite non-negative decimal value."
+      );
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      throw new Error(
+        "Invalid activity configuration: pointsAwarded must be a finite non-negative number."
+      );
+    }
+    return parsed === 0 ? 0 : parsed;
+  }
+
+  throw new Error(
+    "Invalid activity configuration: pointsAwarded must be a finite non-negative number."
+  );
+}
+
+function resolveExistingStudentPoints(studentData) {
+  const rawBalance = studentData?.currentPoints;
+  if (rawBalance === undefined || rawBalance === null) {
+    return 0;
+  }
+  if (typeof rawBalance !== "number" || !Number.isFinite(rawBalance)) {
+    throw new Error("Invalid student point balance: currentPoints must be a finite number.");
+  }
+  return rawBalance;
+}
+
 export async function recordAndAwardAchievement({
   db,
   classId,
@@ -343,6 +412,8 @@ export async function recordAndAwardAchievement({
   activity,
   allCards = null,
 }) {
+  const cardIdHint = activity?.cardId || activity?.linkedCardId || activity?.rewardCardId;
+  const basePoints = normalizeActivityBasePoints(activity, cardIdHint);
   const batch = writeBatch(db);
 
   try {
@@ -354,7 +425,7 @@ export async function recordAndAwardAchievement({
     }
 
     const studentData = studentSnap.data();
-    const cardIdHint = activity.cardId || activity.linkedCardId || activity.rewardCardId;
+    const existingPoints = resolveExistingStudentPoints(studentData);
     const expectsCard = Boolean(
       cardIdHint &&
       (activity.rewardType === "card" || activity.rewardType === "both" || activity.rewardType !== "points")
@@ -365,14 +436,32 @@ export async function recordAndAwardAchievement({
       cardLibrary = cardsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     }
     const mult = computeEffectiveMultiplier(studentData, todayISODate(), cardLibrary || []);
-    const effectivePoints = Number((activity.pointsAwarded * mult).toFixed(2));
+    if (!Number.isFinite(mult) || mult < 0) {
+      throw new Error("Invalid effective multiplier.");
+    }
+    const rawEffectivePoints = basePoints * mult;
+    if (!Number.isFinite(rawEffectivePoints) || rawEffectivePoints < 0) {
+      throw new Error("Invalid effective points calculation.");
+    }
+    const effectivePoints = Number(rawEffectivePoints.toFixed(2));
+    if (!Number.isFinite(effectivePoints) || effectivePoints < 0) {
+      throw new Error("Invalid effective points calculation.");
+    }
+    const rawBaseNextPoints = existingPoints + effectivePoints;
+    if (!Number.isFinite(rawBaseNextPoints)) {
+      throw new Error("Invalid student point balance calculation.");
+    }
+    const baseNextPoints = round2(rawBaseNextPoints);
+    if (!Number.isFinite(baseNextPoints)) {
+      throw new Error("Invalid student point balance calculation.");
+    }
 
     // Create achievement record
     const achievement = {
       sourceId,
       activityId,
       redeemedAt: serverTimestamp(),
-      pointsAwarded: Number(activity.pointsAwarded || 0),
+      pointsAwarded: basePoints,
       effectivePointsAwarded: effectivePoints,
       rewardType: activity.rewardType || "points",
       activityName: String(activity.name || ""),
@@ -465,7 +554,6 @@ export async function recordAndAwardAchievement({
     history.push(rewardEntry);
 
     // Update student document in one single batch operation
-    const baseNextPoints = round2(Number(studentData.currentPoints || 0) + effectivePoints);
     let finalPoints = baseNextPoints;
     let grantedComboCards = [];
 
@@ -485,6 +573,9 @@ export async function recordAndAwardAchievement({
         allCards: cardLibrary || [],
         student: studentData,
       });
+      if (!Number.isFinite(comboRes.currentPoints)) {
+        throw new Error("Invalid student point balance calculation after combo grants.");
+      }
       finalPoints = comboRes.currentPoints;
       grantedComboCards = comboRes.grantedComboCards || [];
       if (grantedComboCards.length > 0) {
@@ -497,6 +588,10 @@ export async function recordAndAwardAchievement({
         hasNewComboClaims = true;
         nextComboClaims = comboRes.comboClaims;
       }
+    }
+
+    if (!Number.isFinite(finalPoints)) {
+      throw new Error("Invalid student point balance.");
     }
 
     const studentUpdates = {
