@@ -295,7 +295,8 @@ export async function getActivityFromCatalogue({ db, classId, sourceId, activity
  * @param {string} params.studentId - Student's Firestore UID
  * @param {string} params.sourceId - Application identifier
  * @param {string} params.activityId - Activity identifier
- * @returns {Promise<boolean>} True if already redeemed
+ * @returns {Promise<boolean>} True if already redeemed, false if missing or required parameters are absent
+ * @throws {Error} Propagates the original Firestore error if the achievement read fails
  */
 export async function hasStudentRedeemedActivity({
   db,
@@ -316,7 +317,7 @@ export async function hasStudentRedeemedActivity({
     return snap.exists();
   } catch (err) {
     console.error("hasStudentRedeemedActivity error:", err);
-    return false;
+    throw err;
   }
 }
 
