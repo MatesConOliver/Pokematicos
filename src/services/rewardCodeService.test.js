@@ -1716,6 +1716,390 @@ describe("rewardCodeService", () => {
     });
   });
 
+  describe("R2c — complete achievement metadata persistence", () => {
+    function assertFirestoreSerializable(value, path = "root") {
+      if (value === undefined) {
+        throw new Error(`Found undefined at ${path}`);
+      }
+      if (value === null || typeof value === "string" || typeof value === "boolean") {
+        return;
+      }
+      if (typeof value === "number") {
+        if (!Number.isFinite(value)) {
+          throw new Error(`Found non-finite number (${value}) at ${path}`);
+        }
+        return;
+      }
+      if (Array.isArray(value)) {
+        value.forEach((item, idx) => assertFirestoreSerializable(item, `${path}[${idx}]`));
+        return;
+      }
+      if (typeof value === "object") {
+        for (const [k, v] of Object.entries(value)) {
+          assertFirestoreSerializable(v, `${path}.${k}`);
+        }
+        return;
+      }
+      throw new Error(`Unsupported Firestore value type (${typeof value}) at ${path}`);
+    }
+
+    test("points-only achievement preserves exact payload without card or combo metadata", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const batches = createBatchRecorder();
+      routeDocs({
+        "classes/c1/students/stu_p": { currentPoints: 10, multiplier: 1, cards: [], rewardsHistory: [] },
+      });
+
+      const returned = await recordAndAwardAchievement({
+        db: {},
+        classId: "c1",
+        studentId: "stu_p",
+        sourceId: "MATH",
+        activityId: "P1",
+        activity: { name: "Points Only", description: "Practice", pointsAwarded: 10, rewardType: "points" },
+        allCards: [],
+      });
+
+      expect(batches).toHaveLength(1);
+      expect(batches[0].committed).toBe(true);
+      expect(batches[0].sets).toHaveLength(1);
+      expect(batches[0].updates).toHaveLength(1);
+      const achWrite = batches[0].sets[0];
+      expect(achWrite.path).toBe("classes/c1/students/stu_p/achievements/MATH_P1");
+      expect(achWrite.options).toBeUndefined();
+      expect(achWrite.data).toEqual(returned);
+      expect(Object.keys(achWrite.data).sort()).toEqual([
+        "activityDescription",
+        "activityId",
+        "activityName",
+        "effectivePointsAwarded",
+        "pointsAwarded",
+        "redeemedAt",
+        "rewardType",
+        "sourceId",
+      ]);
+      assertFirestoreSerializable(achWrite.data);
+      expect(setDoc).not.toHaveBeenCalled();
+      expect(updateDoc).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ["card-only explicit zero points", "card", "cardId", 0, true, 10, 10],
+      ["card-only missing pointsAwarded", "card", "cardId", undefined, false, 10, 10],
+      ["combined explicit zero points", "both", "linkedCardId", 0, true, 10, 10],
+      ["combined positive points with negative balance", "both", "rewardCardId", 10, true, -5, 5],
+    ])(
+      "persists cardId and cardName without empty combo arrays for %s",
+      async (_label, rewardType, cardKey, rawPoints, includePoints, startBalance, expectedBalance) => {
+        jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+        const { baseCard } = makeComboCardFixtures();
+        const batches = createBatchRecorder();
+        routeDocs({
+          "classes/c1/students/stu_nc": {
+            currentPoints: startBalance,
+            multiplier: 1,
+            cards: [],
+            rewardsHistory: [],
+          },
+          "classes/c1/cards/card_alpha": baseCard,
+        });
+
+        const returned = await recordAndAwardAchievement({
+          db: {},
+          classId: "c1",
+          studentId: "stu_nc",
+          sourceId: "GEO",
+          activityId: "NC1",
+          activity: {
+            name: "No Combo Card",
+            rewardType,
+            [cardKey]: "card_alpha",
+            ...(includePoints ? { pointsAwarded: rawPoints } : {}),
+          },
+          allCards: [baseCard],
+        });
+
+        expect(batches).toHaveLength(1);
+        expect(batches[0].committed).toBe(true);
+        const achWrites = batches[0].sets.filter(
+          (s) => s.path === "classes/c1/students/stu_nc/achievements/GEO_NC1"
+        );
+        expect(achWrites).toHaveLength(1);
+        expect(achWrites[0].options).toBeUndefined();
+        expect(achWrites[0].data).toEqual(returned);
+        expect(achWrites[0].data.cardId).toBe("card_alpha");
+        expect(achWrites[0].data.cardName).toBe("Alpha Fox");
+        expect(achWrites[0].data).not.toHaveProperty("comboCards");
+        expect(achWrites[0].data).not.toHaveProperty("unlockedComboRewards");
+        assertFirestoreSerializable(achWrites[0].data);
+
+        const subCardWrite = batches[0].sets.find(
+          (s) => s.path === "classes/c1/students/stu_nc/cards/card_alpha"
+        );
+        expect(subCardWrite.options).toEqual({ merge: true });
+        expect(batches[0].updates[0].data.currentPoints).toBe(expectedBalance);
+      }
+    );
+
+    test("persists points combo only (without unlockedComboRewards) and reward combo only (without comboCards)", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const { baseCard, comboPointsCard, comboRewardCard } = makeComboCardFixtures();
+      const batches = createBatchRecorder();
+
+      // Points combo only
+      routeDocs({
+        "classes/c1/students/stu_pc": { currentPoints: 10, multiplier: 1, cards: [], rewardsHistory: [] },
+        "classes/c1/cards/card_alpha": baseCard,
+      });
+      const pcReturned = await recordAndAwardAchievement({
+        db: {},
+        classId: "c1",
+        studentId: "stu_pc",
+        sourceId: "MATH",
+        activityId: "PC1",
+        activity: { name: "Points Combo", rewardType: "both", pointsAwarded: 5, cardId: "card_alpha" },
+        allCards: [baseCard, comboPointsCard],
+      });
+      const pcAch = batches[0].sets.find((s) => s.path.endsWith("/achievements/MATH_PC1"));
+      expect(pcAch.data).toEqual(pcReturned);
+      expect(pcAch.data.effectivePointsAwarded).toBe(5); // Combo points kept separate
+      expect(pcAch.data.comboCards).toHaveLength(1);
+      expect(Object.keys(pcAch.data.comboCards[0]).sort()).toEqual([
+        "cardId",
+        "category",
+        "period",
+        "periodKey",
+        "pointsGranted",
+        "title",
+      ]);
+      expect(pcAch.data).not.toHaveProperty("unlockedComboRewards");
+      expect(batches[0].updates[0].data.currentPoints).toBe(35); // 10 + 5 + 20
+      assertFirestoreSerializable(pcAch.data);
+
+      // Reward combo only
+      routeDocs({
+        "classes/c1/students/stu_rc": { currentPoints: 10, multiplier: 1, cards: [], rewardsHistory: [] },
+        "classes/c1/cards/card_alpha": baseCard,
+      });
+      const rcReturned = await recordAndAwardAchievement({
+        db: {},
+        classId: "c1",
+        studentId: "stu_rc",
+        sourceId: "MATH",
+        activityId: "RC1",
+        activity: { name: "Reward Combo", rewardType: "card", cardId: "card_alpha" },
+        allCards: [baseCard, comboRewardCard],
+      });
+      const rcAch = batches[1].sets.find((s) => s.path.endsWith("/achievements/MATH_RC1"));
+      expect(rcAch.data).toEqual(rcReturned);
+      expect(rcAch.data.pointsAwarded).toBe(0);
+      expect(rcAch.data.effectivePointsAwarded).toBe(0);
+      expect(rcAch.data.unlockedComboRewards).toHaveLength(1);
+      expect(Object.keys(rcAch.data.unlockedComboRewards[0]).sort()).toEqual([
+        "cardId",
+        "cost",
+        "period",
+        "periodKey",
+        "repeatMode",
+        "title",
+      ]);
+      expect(rcAch.data).not.toHaveProperty("comboCards");
+      expect(batches[1].updates[0].data.currentPoints).toBe(10);
+      assertFirestoreSerializable(rcAch.data);
+    });
+
+    test("persists chained combo card grants and unlocked reward combos at invocation time", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const baseCard = { id: "c_base", title: "Base Card", category: "points" };
+      const comboA = {
+        id: "c_combo_a",
+        title: "Chain A",
+        category: "points",
+        points: 10,
+        combo: {
+          isCombo: true,
+          period: "week",
+          repeatMode: "per_period",
+          requirements: [{ cardId: "c_base", count: 1 }],
+        },
+      };
+      const comboB = {
+        id: "c_combo_b",
+        title: "Chain B",
+        category: "points",
+        points: 15,
+        combo: {
+          isCombo: true,
+          period: "week",
+          repeatMode: "once",
+          requirements: [{ cardId: "c_combo_a", count: 1 }],
+        },
+      };
+      const comboRewardC = {
+        id: "c_rew_c",
+        title: "Chain Trophy",
+        category: "rewards",
+        points: 40,
+        combo: {
+          isCombo: true,
+          period: "month",
+          repeatMode: "once",
+          requirements: [{ cardId: "c_combo_b", count: 1 }],
+        },
+      };
+
+      const batches = createBatchRecorder();
+      routeDocs({
+        "classes/c1/students/stu_chain": { currentPoints: 10, multiplier: 1, cards: [], rewardsHistory: [] },
+        "classes/c1/cards/c_base": baseCard,
+      });
+
+      const returned = await recordAndAwardAchievement({
+        db: {},
+        classId: "c1",
+        studentId: "stu_chain",
+        sourceId: "STAT",
+        activityId: "CH1",
+        activity: { name: "Chain Quest", rewardType: "both", pointsAwarded: 5, cardId: "c_base" },
+        allCards: [baseCard, comboA, comboB, comboRewardC],
+      });
+
+      expect(batches).toHaveLength(1);
+      expect(batches[0].committed).toBe(true);
+      const achWrite = batches[0].sets.find(
+        (s) => s.path === "classes/c1/students/stu_chain/achievements/STAT_CH1"
+      );
+      expect(achWrite.data).toEqual(returned);
+      expect(achWrite.data.comboCards.map((c) => c.cardId)).toEqual(["c_combo_a", "c_combo_b"]);
+      expect(achWrite.data.unlockedComboRewards.map((r) => r.cardId)).toEqual(["c_rew_c"]);
+      expect(batches[0].updates[0].data.currentPoints).toBe(40); // 10 + 5 + 10 + 15
+      assertFirestoreSerializable(achWrite.data);
+    });
+
+    test("does not queue achievement write when final point balance overflows after combo evaluation", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const { baseCard, comboPointsCard } = makeComboCardFixtures();
+      const hugeCombo = { ...comboPointsCard, points: Number.MAX_VALUE };
+      const batches = createBatchRecorder();
+
+      routeDocs({
+        "classes/c1/students/stu_ovf_c": {
+          currentPoints: 10,
+          multiplier: 2,
+          cards: [],
+          rewardsHistory: [],
+        },
+        "classes/c1/cards/card_alpha": baseCard,
+      });
+
+      await expect(
+        recordAndAwardAchievement({
+          db: {},
+          classId: "c1",
+          studentId: "stu_ovf_c",
+          sourceId: "STAT",
+          activityId: "OF1",
+          activity: { name: "Combo Overflow", rewardType: "both", pointsAwarded: 5, cardId: "card_alpha" },
+          allCards: [baseCard, hugeCombo],
+        })
+      ).rejects.toThrow(/balance|point/i);
+
+      expect(batches).toHaveLength(1);
+      expect(batches[0].committed).toBe(false);
+      expect(batches[0].sets.some((s) => s.path.includes("/achievements/"))).toBe(false);
+      expect(batches[0].updates).toHaveLength(0);
+    });
+
+    test("stateful E2E: redeemRewardCode persists complete card and combo metadata in Firestore store and blocks duplicates", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const { baseCard, allCards } = makeComboCardFixtures();
+      const code = makeCode("stu_e2e", "STAT", "R2C1");
+      const decoded = decodeRewardCode(code);
+      const compId = `${decoded.sourceId}_${decoded.activityId}`;
+      const stuPath = "classes/c1/students/stu_e2e";
+      const achPath = `${stuPath}/achievements/${compId}`;
+      const catPath = `classes/c1/activityCatalogue/${compId}`;
+      const store = new Map([
+        [catPath, { name: "R2c Full Flow", rewardType: "both", pointsAwarded: 10, cardId: "card_alpha", isActive: true }],
+        [stuPath, { currentPoints: 10, multiplier: 1, cards: [], rewardsHistory: [] }],
+        ["classes/c1/cards/card_alpha", deepClone(baseCard)],
+      ]);
+      const batches = [];
+
+      const applySet = (path, data, options) => {
+        if (options?.merge && store.has(path)) {
+          store.set(path, { ...deepClone(store.get(path)), ...deepClone(data) });
+        } else {
+          store.set(path, deepClone(data));
+        }
+      };
+      getDoc.mockImplementation(async (ref) =>
+        store.has(ref.path)
+          ? makeDocSnap(store.get(ref.path), ref.path.split("/").pop())
+          : makeDocSnap(null, ref.path.split("/").pop())
+      );
+      writeBatch.mockImplementation(() => {
+        const rec = { sets: [], updates: [], committed: false };
+        batches.push(rec);
+        return {
+          set: jest.fn((ref, data, options) =>
+            rec.sets.push({ path: ref.path, data: deepClone(data), options: options ? deepClone(options) : undefined })
+          ),
+          update: jest.fn((ref, data) => rec.updates.push({ path: ref.path, data: deepClone(data) })),
+          commit: jest.fn(async () => {
+            for (const op of rec.sets) applySet(op.path, op.data, op.options);
+            for (const op of rec.updates) {
+              store.set(op.path, { ...deepClone(store.get(op.path)), ...deepClone(op.data) });
+            }
+            rec.committed = true;
+          }),
+        };
+      });
+
+      const first = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_e2e",
+        codeString: code,
+        allCards,
+      });
+
+      expect(first.success).toBe(true);
+      expect(batches).toHaveLength(1);
+      expect(batches[0].committed).toBe(true);
+      expect(store.get(achPath)).toEqual(first.achievement);
+      expect(store.get(achPath)).toEqual(
+        expect.objectContaining({
+          cardId: "card_alpha",
+          cardName: "Alpha Fox",
+          comboCards: [expect.objectContaining({ cardId: "combo_pts", pointsGranted: 20 })],
+          unlockedComboRewards: [expect.objectContaining({ cardId: "combo_rew", cost: 50 })],
+        })
+      );
+      assertFirestoreSerializable(store.get(achPath));
+      expect(store.get(stuPath).currentPoints).toBe(40); // 10 + 10 + 20
+      expect(store.get(stuPath).rewardsHistory).toHaveLength(1);
+      expect(setDoc).not.toHaveBeenCalled();
+      expect(updateDoc).not.toHaveBeenCalled();
+
+      // Subsequent attempt is blocked as duplicate without altering stored data
+      const second = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_e2e",
+        codeString: code,
+        allCards,
+      });
+      expect(second).toEqual({
+        success: false,
+        message: "You have already completed this activity and claimed its reward.",
+      });
+      expect(batches).toHaveLength(1);
+      expect(store.get(stuPath).currentPoints).toBe(40);
+      expect(store.get(stuPath).rewardsHistory).toHaveLength(1);
+    });
+  });
+
   describe("getActivityFromCatalogue", () => {
     test("returns null without querying when required parameters are missing", async () => {
       expect(await getActivityFromCatalogue({ db: null, classId: "c1", sourceId: "M", activityId: "A" })).toBeNull();
@@ -1912,7 +2296,7 @@ describe("rewardCodeService", () => {
       );
     });
 
-    test("captures invocation-time batch.set payload proving achievement doc omits card/combo fields mutated after batch.set", async () => {
+    test("captures invocation-time batch.set payload proving achievement doc persists complete card and combo metadata", async () => {
       jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
       const { baseCard, allCards } = makeComboCardFixtures();
       const batches = createBatchRecorder();
@@ -1946,17 +2330,20 @@ describe("rewardCodeService", () => {
       expect(batches[0].committed).toBe(true);
       expect(getDocs).not.toHaveBeenCalled();
 
-      // Returned object HAS card and combo metadata mutated after batch.set
+      // Returned object HAS card and combo metadata
       expect(returned.cardId).toBe("card_alpha");
       expect(returned.cardName).toBe("Alpha Fox");
       expect(returned.comboCards).toHaveLength(1);
       expect(returned.unlockedComboRewards).toHaveLength(1);
 
-      // Deep-cloned snapshot queued in batch.set at invocation time LACKS those fields
-      const achWrite = batches[0].sets.find(
+      // Deep-cloned snapshot queued in batch.set at invocation time MUST match returned object
+      const achWrites = batches[0].sets.filter(
         (s) => s.path === "classes/c1/students/stu_combo/achievements/STAT_C1"
       );
-      expect(achWrite).toBeDefined();
+      expect(achWrites).toHaveLength(1);
+      const achWrite = achWrites[0];
+      expect(achWrite.options).toBeUndefined();
+      expect(achWrite.data).toEqual(returned);
       expect(achWrite.data).toEqual({
         sourceId: "STAT",
         activityId: "C1",
@@ -1966,11 +2353,29 @@ describe("rewardCodeService", () => {
         rewardType: "both",
         activityName: "Combo Trigger",
         activityDescription: "",
+        cardId: "card_alpha",
+        cardName: "Alpha Fox",
+        comboCards: [
+          expect.objectContaining({
+            cardId: "combo_pts",
+            title: "Alpha Duo",
+            category: "points",
+            pointsGranted: 20,
+            period: "week",
+            periodKey: expect.any(String),
+          }),
+        ],
+        unlockedComboRewards: [
+          expect.objectContaining({
+            cardId: "combo_rew",
+            title: "Golden Pass",
+            cost: 50,
+            period: "month",
+            periodKey: expect.any(String),
+            repeatMode: "once",
+          }),
+        ],
       });
-      expect(achWrite.data).not.toHaveProperty("cardId");
-      expect(achWrite.data).not.toHaveProperty("cardName");
-      expect(achWrite.data).not.toHaveProperty("comboCards");
-      expect(achWrite.data).not.toHaveProperty("unlockedComboRewards");
 
       // Subcollection write merges card metadata
       const subCardWrite = batches[0].sets.find(
@@ -1990,6 +2395,8 @@ describe("rewardCodeService", () => {
       expect(batches[0].updates[0].data.currentPoints).toBe(35);
       expect(batches[0].updates[0].data.cards).toHaveLength(2);
       expect(batches[0].updates[0].data.comboClaims).toBeDefined();
+      expect(setDoc).not.toHaveBeenCalled();
+      expect(updateDoc).not.toHaveBeenCalled();
     });
 
     test("awards card when rewardType is omitted with legacy cardId and handles zero-point activity", async () => {
