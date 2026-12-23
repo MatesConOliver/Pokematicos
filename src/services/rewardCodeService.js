@@ -469,13 +469,6 @@ export async function recordAndAwardAchievement({
       activityDescription: String(activity.description || ""),
     };
 
-    // Update/create achievement document
-    const achievementRef = doc(
-      db,
-      `classes/${classId}/students/${studentId}/achievements/${sourceId}_${activityId}`
-    );
-    batch.set(achievementRef, achievement);
-
     // Prepare student document updates
     const currentCards = Array.isArray(studentData.cards) ? [...studentData.cards] : [];
     const history = Array.isArray(studentData.rewardsHistory) ? [...studentData.rewardsHistory] : [];
@@ -605,6 +598,13 @@ export async function recordAndAwardAchievement({
     if (hasNewComboClaims) {
       studentUpdates.comboClaims = nextComboClaims;
     }
+
+    // Update/create achievement document after card, combo, and balance enrichment/validation
+    const achievementRef = doc(
+      db,
+      `classes/${classId}/students/${studentId}/achievements/${sourceId}_${activityId}`
+    );
+    batch.set(achievementRef, achievement);
 
     batch.update(studentRef, studentUpdates);
 
