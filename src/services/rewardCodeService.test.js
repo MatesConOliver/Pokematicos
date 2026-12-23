@@ -745,6 +745,525 @@ describe("rewardCodeService", () => {
     });
   });
 
+  describe("R2a — point balance normalization and corruption prevention", () => {
+    function expectNoWritesCommitted(batches) {
+      for (const b of batches) {
+        expect(b.committed).toBe(false);
+        expect(b.sets).toHaveLength(0);
+        expect(b.updates).toHaveLength(0);
+        expect(b.deletes).toHaveLength(0);
+      }
+      expect(setDoc).not.toHaveBeenCalled();
+      expect(updateDoc).not.toHaveBeenCalled();
+      expect(deleteDoc).not.toHaveBeenCalled();
+    }
+
+    function expectFinitePointFields(payload) {
+      if (payload.achievement) {
+        expect(Number.isFinite(payload.achievement.pointsAwarded)).toBe(true);
+        expect(Number.isFinite(payload.achievement.effectivePointsAwarded)).toBe(true);
+      }
+      if (payload.studentUpdate) {
+        expect(Number.isFinite(payload.studentUpdate.currentPoints)).toBe(true);
+        for (const h of payload.studentUpdate.rewardsHistory || []) {
+          if (Object.prototype.hasOwnProperty.call(h, "pointsAwarded")) {
+            expect(Number.isFinite(h.pointsAwarded)).toBe(true);
+          }
+        }
+        for (const c of payload.studentUpdate.cards || []) {
+          if (Object.prototype.hasOwnProperty.call(c, "pointsGranted")) {
+            expect(Number.isFinite(c.pointsGranted)).toBe(true);
+          }
+        }
+      }
+    }
+
+    test.each([
+      ["omitted key", "points", false, undefined],
+      ["explicit undefined", "points", true, undefined],
+      ["explicit null", "points", true, null],
+      ["empty string", "points", true, ""],
+      ["whitespace string", "points", true, "   "],
+      ["combined omitted key", "both", false, undefined],
+      ["combined explicit undefined", "both", true, undefined],
+      ["combined explicit null", "both", true, null],
+      ["combined blank string", "both", true, "  "],
+      ["unspecified rewardType omitted key", undefined, false, undefined],
+      ["unspecified rewardType null", undefined, true, null],
+      ["unspecified rewardType blank", undefined, true, ""],
+    ])(
+      "rejects missing pointsAwarded (%s) via redeemRewardCode without consuming the code",
+      async (_label, rewardType, includeKey, rawValue) => {
+        const code = makeCode("stu_r2a", "MATH", "MIS1");
+        const decoded = decodeRewardCode(code);
+        const compId = `${decoded.sourceId}_${decoded.activityId}`;
+        const batches = createBatchRecorder();
+
+        const activityDoc = {
+          name: "Missing Points Quiz",
+          isActive: true,
+          ...(rewardType !== undefined ? { rewardType } : {}),
+          ...(rewardType === "both" ? { cardId: "card_alpha" } : {}),
+          ...(includeKey ? { pointsAwarded: rawValue } : {}),
+        };
+
+        routeDocs({
+          [`classes/c1/activityCatalogue/${compId}`]: activityDoc,
+          "classes/c1/students/stu_r2a": {
+            currentPoints: 10,
+            multiplier: 1,
+            cards: [],
+            rewardsHistory: [],
+          },
+          "classes/c1/cards/card_alpha": {
+            id: "card_alpha",
+            title: "Alpha Fox",
+          },
+        });
+
+        const failedRes = await redeemRewardCode({
+          db: {},
+          classId: "c1",
+          studentId: "stu_r2a",
+          codeString: code,
+          allCards: [{ id: "card_alpha", title: "Alpha Fox" }],
+        });
+
+        expect(failedRes.success).toBe(false);
+        expect(failedRes.error).toBeTruthy();
+        expectNoWritesCommitted(batches);
+
+        // After fixing the catalogue configuration, the SAME code remains redeemable
+        routeDocs({
+          [`classes/c1/activityCatalogue/${compId}`]: {
+            ...activityDoc,
+            pointsAwarded: 12,
+          },
+          "classes/c1/students/stu_r2a": {
+            currentPoints: 10,
+            multiplier: 1,
+            cards: [],
+            rewardsHistory: [],
+          },
+          "classes/c1/cards/card_alpha": {
+            id: "card_alpha",
+            title: "Alpha Fox",
+          },
+        });
+
+        const retryRes = await redeemRewardCode({
+          db: {},
+          classId: "c1",
+          studentId: "stu_r2a",
+          codeString: code,
+          allCards: [{ id: "card_alpha", title: "Alpha Fox" }],
+        });
+
+        expect(retryRes.success).toBe(true);
+        expect(batches).toHaveLength(1);
+        expect(batches[0].committed).toBe(true);
+        expect(batches[0].updates[0].data.currentPoints).toBe(22);
+        expectFinitePointFields({
+          achievement: retryRes.achievement,
+          studentUpdate: batches[0].updates[0].data,
+        });
+      }
+    );
+
+    test.each([
+      ["NaN", NaN],
+      ["Infinity", Infinity],
+      ["-Infinity", -Infinity],
+      ["negative integer", -1],
+      ["negative decimal", -0.01],
+      ["negative numeric string", "-5"],
+      ["negative decimal string", "-0.5"],
+      ["alpha string", "abc"],
+      ["string with unit", "10px"],
+      ["NaN string", "NaN"],
+      ["Infinity string", "Infinity"],
+      ["hex string", "0x10"],
+      ["comma decimal string", "10,5"],
+      ["leading plus string", "+5"],
+      ["scientific notation string", "1e2"],
+      ["boolean true", true],
+      ["boolean false", false],
+      ["empty array", []],
+      ["single-item array", [10]],
+      ["plain object", {}],
+      ["object with valueOf", { valueOf: () => 10 }],
+      ["overflow numeric string", "9".repeat(400)],
+    ])(
+      "rejects invalid pointsAwarded (%s) via redeemRewardCode with zero writes",
+      async (_label, badPoints) => {
+        const code = makeCode("stu_bad", "MATH", "INV1");
+        const decoded = decodeRewardCode(code);
+        const compId = `${decoded.sourceId}_${decoded.activityId}`;
+        const batches = createBatchRecorder();
+
+        routeDocs({
+          [`classes/c1/activityCatalogue/${compId}`]: {
+            name: "Invalid Points Quiz",
+            rewardType: "points",
+            pointsAwarded: badPoints,
+            isActive: true,
+          },
+          "classes/c1/students/stu_bad": {
+            currentPoints: 10,
+            multiplier: 1,
+            cards: [],
+            rewardsHistory: [],
+          },
+        });
+
+        const res = await redeemRewardCode({
+          db: {},
+          classId: "c1",
+          studentId: "stu_bad",
+          codeString: code,
+        });
+
+        expect(res.success).toBe(false);
+        expect(res.error).toBeTruthy();
+        expectNoWritesCommitted(batches);
+      }
+    );
+
+    test.each([
+      ["explicit zero", 0, 1, 0, 10],
+      ["positive integer", 10, 1, 10, 20],
+      ["positive decimal with multiplier", 7, 1.35, 9.45, 19.45],
+      ["zero numeric string", "0", 1.35, 0, 10],
+      ["integer numeric string", "15", 1, 15, 25],
+      ["decimal numeric string", "7.25", 1.2, 8.7, 18.7],
+      ["padded decimal string", " 10.5 ", 1.1, 11.55, 21.55],
+      ["leading-dot decimal string", ".5", 1.5, 0.75, 10.75],
+    ])(
+      "accepts valid pointsAwarded (%s) preserving multiplier, rounding and exact payloads",
+      async (_label, rawPoints, multiplier, expectedEffective, expectedNextBalance) => {
+        jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+        const code = makeCode("stu_ok", "MATH", "VAL1");
+        const decoded = decodeRewardCode(code);
+        const compId = `${decoded.sourceId}_${decoded.activityId}`;
+        const batches = createBatchRecorder();
+
+        routeDocs({
+          [`classes/c1/activityCatalogue/${compId}`]: {
+            name: "Valid Points Quiz",
+            rewardType: "points",
+            pointsAwarded: rawPoints,
+            isActive: true,
+          },
+          "classes/c1/students/stu_ok": {
+            currentPoints: 10,
+            multiplier,
+            cards: [],
+            rewardsHistory: [],
+          },
+        });
+
+        const res = await redeemRewardCode({
+          db: {},
+          classId: "c1",
+          studentId: "stu_ok",
+          codeString: code,
+        });
+
+        expect(res.success).toBe(true);
+        expect(res.message).toBe("Achievement successfully redeemed!");
+        expect(batches).toHaveLength(1);
+        expect(batches[0].committed).toBe(true);
+
+        const achWrite = batches[0].sets.find(
+          (s) => s.path === `classes/c1/students/stu_ok/achievements/${compId}`
+        );
+        expect(achWrite.data.pointsAwarded).toBe(Number(String(rawPoints).trim()));
+        expect(achWrite.data.effectivePointsAwarded).toBe(expectedEffective);
+        expect(batches[0].updates[0].data.currentPoints).toBe(expectedNextBalance);
+        expect(batches[0].updates[0].data.rewardsHistory[0].pointsAwarded).toBe(expectedEffective);
+
+        expectFinitePointFields({
+          achievement: res.achievement,
+          studentUpdate: batches[0].updates[0].data,
+        });
+      }
+    );
+
+    test.each([
+      ["omitted key", false, undefined],
+      ["explicit undefined", true, undefined],
+      ["explicit null", true, null],
+      ["empty string", true, ""],
+      ["whitespace string", true, "   "],
+      ["explicit zero", true, 0],
+    ])(
+      "card-only activity with valid cardId treats %s pointsAwarded as 0, preserves balance and grants combos",
+      async (_label, includeKey, rawPoints) => {
+        jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+        const { baseCard, allCards } = makeComboCardFixtures();
+        const code = makeCode("stu_co", "GEO", "CRD1");
+        const decoded = decodeRewardCode(code);
+        const compId = `${decoded.sourceId}_${decoded.activityId}`;
+        const batches = createBatchRecorder();
+
+        routeDocs({
+          [`classes/c1/activityCatalogue/${compId}`]: {
+            name: "Card Only Reward",
+            rewardType: "card",
+            cardId: "card_alpha",
+            isActive: true,
+            ...(includeKey ? { pointsAwarded: rawPoints } : {}),
+          },
+          "classes/c1/students/stu_co": {
+            currentPoints: 10,
+            multiplier: 1,
+            cards: [],
+            rewardsHistory: [],
+          },
+          "classes/c1/cards/card_alpha": baseCard,
+        });
+
+        const res = await redeemRewardCode({
+          db: {},
+          classId: "c1",
+          studentId: "stu_co",
+          codeString: code,
+          allCards,
+        });
+
+        expect(res.success).toBe(true);
+        expect(res.achievement.cardId).toBe("card_alpha");
+        expect(res.achievement.pointsAwarded).toBe(0);
+        expect(res.achievement.effectivePointsAwarded).toBe(0);
+        expect(res.achievement.comboCards).toHaveLength(1);
+        expect(res.achievement.unlockedComboRewards).toHaveLength(1);
+        expect(batches).toHaveLength(1);
+        expect(batches[0].committed).toBe(true);
+
+        const achWrite = batches[0].sets.find(
+          (s) => s.path === `classes/c1/students/stu_co/achievements/${compId}`
+        );
+        expect(achWrite.data.pointsAwarded).toBe(0);
+        expect(achWrite.data.effectivePointsAwarded).toBe(0);
+
+        const studentUpdate = batches[0].updates[0].data;
+        expect(studentUpdate.currentPoints).toBe(30); // 10 preserved + 0 base + 20 combo
+        expect(studentUpdate.cards.find((c) => c.cardId === "card_alpha").pointsGranted).toBe(0);
+        expect(studentUpdate.rewardsHistory[0].type).toBe("card");
+        expect(studentUpdate.rewardsHistory[0].pointsAwarded).toBe(0);
+        expect(studentUpdate.comboClaims.combo_pts.everClaimed).toBe(true);
+        expectFinitePointFields({ achievement: res.achievement, studentUpdate });
+      }
+    );
+
+    test("card-only activity with missing pointsAwarded and no valid card reference rejects safely", async () => {
+      const code = makeCode("stu_nc", "GEO", "NCD1");
+      const decoded = decodeRewardCode(code);
+      const compId = `${decoded.sourceId}_${decoded.activityId}`;
+      const batches = createBatchRecorder();
+
+      routeDocs({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Broken Card Only",
+          rewardType: "card",
+          isActive: true,
+        },
+        "classes/c1/students/stu_nc": {
+          currentPoints: 10,
+          cards: [],
+          rewardsHistory: [],
+        },
+      });
+
+      const res = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_nc",
+        codeString: code,
+      });
+
+      expect(res.success).toBe(false);
+      expectNoWritesCommitted(batches);
+    });
+
+    test("combined reward with explicit zero points succeeds while missing rewardType with valid points succeeds", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const { baseCard } = makeComboCardFixtures();
+      const batches = createBatchRecorder();
+
+      const bothCode = makeCode("stu_b0", "STAT", "BZ0");
+      const bothDecoded = decodeRewardCode(bothCode);
+      routeDocs({
+        [`classes/c1/activityCatalogue/${bothDecoded.sourceId}_${bothDecoded.activityId}`]: {
+          name: "Zero Combined",
+          rewardType: "both",
+          cardId: "card_alpha",
+          pointsAwarded: 0,
+          isActive: true,
+        },
+        "classes/c1/students/stu_b0": { currentPoints: 10, multiplier: 1, cards: [], rewardsHistory: [] },
+        "classes/c1/cards/card_alpha": baseCard,
+      });
+      const bothRes = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_b0",
+        codeString: bothCode,
+        allCards: [baseCard],
+      });
+      expect(bothRes.success).toBe(true);
+      expect(batches[0].updates[0].data.currentPoints).toBe(10);
+      expect(batches[0].updates[0].data.rewardsHistory[0].type).toBe("achievement_card");
+      expectFinitePointFields({ achievement: bothRes.achievement, studentUpdate: batches[0].updates[0].data });
+
+      const noTypeCode = makeCode("stu_nt", "MATH", "NT1");
+      const noTypeDecoded = decodeRewardCode(noTypeCode);
+      routeDocs({
+        [`classes/c1/activityCatalogue/${noTypeDecoded.sourceId}_${noTypeDecoded.activityId}`]: {
+          name: "Unspecified Type Valid Points",
+          pointsAwarded: 15,
+          isActive: true,
+        },
+        "classes/c1/students/stu_nt": { currentPoints: 10, multiplier: 1, cards: [], rewardsHistory: [] },
+      });
+      const noTypeRes = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_nt",
+        codeString: noTypeCode,
+      });
+      expect(noTypeRes.success).toBe(true);
+      expect(batches[1].updates[0].data.currentPoints).toBe(25);
+      expectFinitePointFields({ achievement: noTypeRes.achievement, studentUpdate: batches[1].updates[0].data });
+    });
+
+    test.each([
+      ["multiplication overflow", Number.MAX_VALUE, 2, 10],
+      ["addition overflow", Number.MAX_VALUE, 1, Number.MAX_VALUE],
+      ["round2 overflow", 1e307, 1, 10],
+    ])(
+      "rejects non-finite arithmetic (%s) before committing any batch write",
+      async (_label, pointsAwarded, multiplier, currentPoints) => {
+        const code = makeCode("stu_ovf", "MATH", "OVF1");
+        const decoded = decodeRewardCode(code);
+        const compId = `${decoded.sourceId}_${decoded.activityId}`;
+        const batches = createBatchRecorder();
+
+        routeDocs({
+          [`classes/c1/activityCatalogue/${compId}`]: {
+            name: "Overflow Quiz",
+            rewardType: "points",
+            pointsAwarded,
+            isActive: true,
+          },
+          "classes/c1/students/stu_ovf": {
+            currentPoints,
+            multiplier,
+            cards: [],
+            rewardsHistory: [],
+          },
+        });
+
+        const res = await redeemRewardCode({
+          db: {},
+          classId: "c1",
+          studentId: "stu_ovf",
+          codeString: code,
+        });
+
+        expect(res.success).toBe(false);
+        expect(res.error).toBeTruthy();
+        expectNoWritesCommitted(batches);
+      }
+    );
+
+    test.each([
+      ["NaN", NaN],
+      ["Infinity", Infinity],
+      ["-Infinity", -Infinity],
+      ["string", "corrupted"],
+      ["empty string", ""],
+      ["boolean", true],
+      ["object", {}],
+      ["array", []],
+    ])(
+      "rejects malformed existing student balance (%s) without replacing it with zero",
+      async (_label, badBalance) => {
+        const code = makeCode("stu_bal", "MATH", "BAL1");
+        const decoded = decodeRewardCode(code);
+        const compId = `${decoded.sourceId}_${decoded.activityId}`;
+        const batches = createBatchRecorder();
+
+        routeDocs({
+          [`classes/c1/activityCatalogue/${compId}`]: {
+            name: "Valid Quiz",
+            rewardType: "points",
+            pointsAwarded: 10,
+            isActive: true,
+          },
+          "classes/c1/students/stu_bal": {
+            currentPoints: badBalance,
+            multiplier: 1,
+            cards: [],
+            rewardsHistory: [],
+          },
+        });
+
+        const res = await redeemRewardCode({
+          db: {},
+          classId: "c1",
+          studentId: "stu_bal",
+          codeString: code,
+        });
+
+        expect(res.success).toBe(false);
+        expect(res.error).toBeTruthy();
+        expectNoWritesCommitted(batches);
+      }
+    );
+
+    test.each([
+      ["omitted currentPoints", false, undefined],
+      ["undefined currentPoints", true, undefined],
+      ["null currentPoints", true, null],
+    ])(
+      "preserves existing behavior for genuinely absent student balance (%s)",
+      async (_label, includeKey, rawBalance) => {
+        const code = makeCode("stu_abs", "MATH", "ABS1");
+        const decoded = decodeRewardCode(code);
+        const compId = `${decoded.sourceId}_${decoded.activityId}`;
+        const batches = createBatchRecorder();
+
+        routeDocs({
+          [`classes/c1/activityCatalogue/${compId}`]: {
+            name: "First Activity",
+            rewardType: "points",
+            pointsAwarded: 10,
+            isActive: true,
+          },
+          "classes/c1/students/stu_abs": {
+            ...(includeKey ? { currentPoints: rawBalance } : {}),
+            multiplier: 1,
+            cards: [],
+            rewardsHistory: [],
+          },
+        });
+
+        const res = await redeemRewardCode({
+          db: {},
+          classId: "c1",
+          studentId: "stu_abs",
+          codeString: code,
+        });
+
+        expect(res.success).toBe(true);
+        expect(batches[0].committed).toBe(true);
+        expect(batches[0].updates[0].data.currentPoints).toBe(10);
+        expectFinitePointFields({ achievement: res.achievement, studentUpdate: batches[0].updates[0].data });
+      }
+    );
+  });
+
   describe("getActivityFromCatalogue", () => {
     test("returns null without querying when required parameters are missing", async () => {
       expect(await getActivityFromCatalogue({ db: null, classId: "c1", sourceId: "M", activityId: "A" })).toBeNull();
@@ -1047,26 +1566,28 @@ describe("rewardCodeService", () => {
       expect(batches[0].updates[0].data.rewardsHistory[0].type).toBe("achievement_card");
     });
 
-    test("produces NaN effectivePoints and wipes currentPoints to 0 via round2(NaN) when activity.pointsAwarded is undefined", async () => {
+    test("rejects safely without modifying student balance or queueing writes when activity.pointsAwarded is undefined", async () => {
       const batches = createBatchRecorder();
       routeDocs({
         "classes/c1/students/stu_nan": { currentPoints: 10, cards: [], rewardsHistory: [] },
       });
 
-      const returned = await recordAndAwardAchievement({
-        db: {},
-        classId: "c1",
-        studentId: "stu_nan",
-        sourceId: "NAN",
-        activityId: "U1",
-        activity: { name: "No Points Field", rewardType: "points" },
-        allCards: [],
-      });
+      await expect(
+        recordAndAwardAchievement({
+          db: {},
+          classId: "c1",
+          studentId: "stu_nan",
+          sourceId: "NAN",
+          activityId: "U1",
+          activity: { name: "No Points Field", rewardType: "points" },
+          allCards: [],
+        })
+      ).rejects.toThrow(/pointsAwarded/i);
 
-      expect(returned.pointsAwarded).toBe(0);
-      expect(Number.isNaN(returned.effectivePointsAwarded)).toBe(true);
-      expect(batches[0].updates[0].data.currentPoints).toBe(0);
-      expect(Number.isNaN(batches[0].updates[0].data.rewardsHistory[0].pointsAwarded)).toBe(true);
+      expect(batches).toHaveLength(0);
+      expect(setDoc).not.toHaveBeenCalled();
+      expect(updateDoc).not.toHaveBeenCalled();
+      expect(deleteDoc).not.toHaveBeenCalled();
     });
 
     test("logs error and rethrows when batch.commit fails", async () => {
