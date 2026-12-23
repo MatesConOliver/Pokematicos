@@ -671,23 +671,24 @@ describe("rewardCodeService", () => {
       expect(updateDoc).not.toHaveBeenCalled();
     });
 
-    test("proceeds as unredeemed when hasStudentRedeemedActivity fails to read Firestore (fail-open)", async () => {
+    test("stops redemption with zero writes when hasStudentRedeemedActivity fails to read Firestore (fail-closed)", async () => {
       jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
       const code = makeCode("stu_err", "MATH", "FO1");
       const decoded = decodeRewardCode(code);
       const compId = `${decoded.sourceId}_${decoded.activityId}`;
       const batches = createBatchRecorder();
+      const readError = new Error("Transient read error");
 
       routeDocs({
         [`classes/c1/activityCatalogue/${compId}`]: {
-          name: "Fail-Open Quiz",
+          name: "Fail-Closed Quiz",
           pointsAwarded: 10,
           rewardType: "points",
           isActive: true,
         },
-        [`classes/c1/students/stu_err/achievements/${compId}`]: new Error("Transient read error"),
+        [`classes/c1/students/stu_err/achievements/${compId}`]: readError,
         "classes/c1/students/stu_err": {
-          currentPoints: 0,
+          currentPoints: 10,
           cards: [],
           rewardsHistory: [],
         },
@@ -702,11 +703,19 @@ describe("rewardCodeService", () => {
 
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         "hasStudentRedeemedActivity error:",
-        expect.any(Error)
+        readError
       );
-      expect(res.success).toBe(true);
-      expect(batches).toHaveLength(1);
-      expect(batches[0].committed).toBe(true);
+      expect(res).toEqual({
+        success: false,
+        message: "An error occurred while redeeming the code.",
+        error: "Transient read error",
+      });
+      expect(batches).toHaveLength(0);
+      expect(writeBatch).not.toHaveBeenCalled();
+      expect(setDoc).not.toHaveBeenCalled();
+      expect(updateDoc).not.toHaveBeenCalled();
+      expect(deleteDoc).not.toHaveBeenCalled();
+      expect(getDoc).not.toHaveBeenCalledWith({ path: "classes/c1/students/stu_err" });
     });
 
     test("catches errors thrown during achievement recording and returns failure payload", async () => {
@@ -1264,6 +1273,449 @@ describe("rewardCodeService", () => {
     );
   });
 
+  describe("R2b — fail-closed duplicate redemption verification", () => {
+    function createStatefulFirestore(initialDocs = {}) {
+      const store = new Map(
+        Object.entries(initialDocs).map(([path, data]) => [path, deepClone(data)])
+      );
+      const failingReads = new Map();
+      const batches = [];
+      let directWrites = 0;
+
+      const applySet = (path, data, options) => {
+        if (options?.merge && store.has(path)) {
+          store.set(path, { ...deepClone(store.get(path)), ...deepClone(data) });
+        } else {
+          store.set(path, deepClone(data));
+        }
+      };
+
+      const applyUpdate = (path, data) => {
+        if (!store.has(path)) {
+          throw new Error(`Document not found for update: ${path}`);
+        }
+        store.set(path, { ...deepClone(store.get(path)), ...deepClone(data) });
+      };
+
+      getDoc.mockImplementation(async (ref) => {
+        if (failingReads.has(ref.path)) {
+          throw failingReads.get(ref.path);
+        }
+        if (!store.has(ref.path)) {
+          return makeDocSnap(null, ref.path.split("/").pop());
+        }
+        return makeDocSnap(store.get(ref.path), ref.path.split("/").pop());
+      });
+
+      getDocs.mockImplementation(async (ref) => {
+        const prefix = `${ref.path}/`;
+        const docs = [];
+        for (const [path, data] of store.entries()) {
+          if (path.startsWith(prefix) && !path.slice(prefix.length).includes("/")) {
+            docs.push({ id: path.slice(prefix.length), ...deepClone(data) });
+          }
+        }
+        return makeSnapshot(docs);
+      });
+
+      setDoc.mockImplementation(async (ref, data, options) => {
+        directWrites += 1;
+        applySet(ref.path, data, options);
+      });
+      updateDoc.mockImplementation(async (ref, data) => {
+        directWrites += 1;
+        applyUpdate(ref.path, data);
+      });
+      deleteDoc.mockImplementation(async (ref) => {
+        directWrites += 1;
+        store.delete(ref.path);
+      });
+
+      writeBatch.mockImplementation(() => {
+        const record = { sets: [], updates: [], deletes: [], committed: false };
+        batches.push(record);
+        return {
+          set: jest.fn((ref, data, options) => {
+            record.sets.push({
+              path: ref.path,
+              data: deepClone(data),
+              options: options ? deepClone(options) : undefined,
+            });
+          }),
+          update: jest.fn((ref, data) => {
+            record.updates.push({ path: ref.path, data: deepClone(data) });
+          }),
+          delete: jest.fn((ref) => {
+            record.deletes.push({ path: ref.path });
+          }),
+          commit: jest.fn(async () => {
+            for (const op of record.sets) applySet(op.path, op.data, op.options);
+            for (const op of record.updates) applyUpdate(op.path, op.data);
+            for (const op of record.deletes) store.delete(op.path);
+            record.committed = true;
+          }),
+        };
+      });
+
+      return {
+        store,
+        batches,
+        getDirectWrites: () => directWrites,
+        failRead: (path, err) => failingReads.set(path, err),
+        clearReadFailure: (path) => failingReads.delete(path),
+        countPrefix: (prefix) =>
+          Array.from(store.keys()).filter((k) => k.startsWith(prefix)).length,
+        getDocData: (path) => (store.has(path) ? deepClone(store.get(path)) : null),
+      };
+    }
+
+    const failureCases = [
+      ["transient network failure", "Network request timed out"],
+      ["permission denied", "Missing or insufficient permissions."],
+      ["service unavailable", "The service is currently unavailable."],
+    ];
+    const rewardTypes = ["points", "card", "both"];
+    const matrix = failureCases.flatMap(([errLabel, errMsg]) =>
+      rewardTypes.map((rewardType) => [errLabel, errMsg, rewardType])
+    );
+
+    test.each(matrix)(
+      "stops redemption immediately on %s for rewardType=%s without writes or card recovery",
+      async (_errLabel, errMsg, rewardType) => {
+        const code = makeCode("stu_r2b", "MATH", "VER1");
+        const decoded = decodeRewardCode(code);
+        const compId = `${decoded.sourceId}_${decoded.activityId}`;
+        const achPath = `classes/c1/students/stu_r2b/achievements/${compId}`;
+        const stuPath = "classes/c1/students/stu_r2b";
+        const cardPath = "classes/c1/cards/card_alpha";
+        const readErr = new Error(errMsg);
+        const batches = createBatchRecorder();
+
+        routeDocs({
+          [`classes/c1/activityCatalogue/${compId}`]: {
+            name: "Verify Guard Quiz",
+            rewardType,
+            pointsAwarded: rewardType === "card" ? 0 : 10,
+            ...(rewardType !== "points" ? { cardId: "card_alpha" } : {}),
+            isActive: true,
+          },
+          [achPath]: readErr,
+          [stuPath]: {
+            currentPoints: 10,
+            multiplier: 1,
+            cards: [],
+            rewardsHistory: [],
+          },
+          [cardPath]: { id: "card_alpha", title: "Alpha Fox" },
+        });
+
+        const res = await redeemRewardCode({
+          db: {},
+          classId: "c1",
+          studentId: "stu_r2b",
+          codeString: code,
+          allCards: [{ id: "card_alpha", title: "Alpha Fox" }],
+        });
+
+        expect(res).toEqual({
+          success: false,
+          message: "An error occurred while redeeming the code.",
+          error: errMsg,
+        });
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          "hasStudentRedeemedActivity error:",
+          readErr
+        );
+        expect(batches).toHaveLength(0);
+        expect(writeBatch).not.toHaveBeenCalled();
+        expect(setDoc).not.toHaveBeenCalled();
+        expect(updateDoc).not.toHaveBeenCalled();
+        expect(deleteDoc).not.toHaveBeenCalled();
+        expect(getDoc).not.toHaveBeenCalledWith({ path: stuPath });
+        expect(getDoc).not.toHaveBeenCalledWith({ path: cardPath });
+      }
+    );
+
+    test("stateful scenario 1: previously redeemed activity never double-awards on verification failure", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const code = makeCode("stu_s1", "MATH", "SC1");
+      const decoded = decodeRewardCode(code);
+      const compId = `${decoded.sourceId}_${decoded.activityId}`;
+      const stuPath = "classes/c1/students/stu_s1";
+      const achPath = `${stuPath}/achievements/${compId}`;
+      const fs = createStatefulFirestore({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Scenario 1 Quiz",
+          rewardType: "points",
+          pointsAwarded: 10,
+          isActive: true,
+        },
+        [stuPath]: {
+          currentPoints: 10,
+          multiplier: 1,
+          cards: [],
+          rewardsHistory: [],
+        },
+      });
+
+      // Step 1: first valid redemption (10 -> 20)
+      const first = await redeemRewardCode({ db: {}, classId: "c1", studentId: "stu_s1", codeString: code });
+      expect(first.success).toBe(true);
+      expect(fs.getDocData(stuPath).currentPoints).toBe(20);
+      expect(fs.countPrefix(`${stuPath}/achievements/`)).toBe(1);
+      expect(fs.getDocData(stuPath).rewardsHistory).toHaveLength(1);
+
+      // Step 2: normal duplicate attempt (rejected, balance 20)
+      const dup = await redeemRewardCode({ db: {}, classId: "c1", studentId: "stu_s1", codeString: code });
+      expect(dup).toEqual({
+        success: false,
+        message: "You have already completed this activity and claimed its reward.",
+      });
+      expect(fs.getDocData(stuPath).currentPoints).toBe(20);
+
+      // Step 3: achievement read failure (rejected as error, zero writes, balance 20)
+      const batchesBefore = fs.batches.length;
+      const writesBefore = fs.getDirectWrites();
+      fs.failRead(achPath, new Error("Service unavailable"));
+      const failedVerify = await redeemRewardCode({ db: {}, classId: "c1", studentId: "stu_s1", codeString: code });
+      expect(failedVerify).toEqual({
+        success: false,
+        message: "An error occurred while redeeming the code.",
+        error: "Service unavailable",
+      });
+      expect(fs.batches).toHaveLength(batchesBefore);
+      expect(fs.getDirectWrites()).toBe(writesBefore);
+      expect(fs.getDocData(stuPath).currentPoints).toBe(20);
+
+      // Step 4: restore reads and retry (rejected as duplicate, balance still 20)
+      fs.clearReadFailure(achPath);
+      const retryAfterRestore = await redeemRewardCode({ db: {}, classId: "c1", studentId: "stu_s1", codeString: code });
+      expect(retryAfterRestore).toEqual({
+        success: false,
+        message: "You have already completed this activity and claimed its reward.",
+      });
+      expect(fs.getDocData(stuPath).currentPoints).toBe(20);
+      expect(fs.countPrefix(`${stuPath}/achievements/`)).toBe(1);
+      expect(fs.getDocData(stuPath).rewardsHistory).toHaveLength(1);
+    });
+
+    test("stateful scenario 2: first redemption interrupted by verification failure succeeds once on retry", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const code = makeCode("stu_s2", "MATH", "SC2");
+      const decoded = decodeRewardCode(code);
+      const compId = `${decoded.sourceId}_${decoded.activityId}`;
+      const stuPath = "classes/c1/students/stu_s2";
+      const achPath = `${stuPath}/achievements/${compId}`;
+      const fs = createStatefulFirestore({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Scenario 2 Quiz",
+          rewardType: "points",
+          pointsAwarded: 10,
+          isActive: true,
+        },
+        [stuPath]: {
+          currentPoints: 10,
+          multiplier: 1,
+          cards: [],
+          rewardsHistory: [],
+        },
+      });
+
+      // Interrupted first attempt
+      fs.failRead(achPath, new Error("Transient network failure"));
+      const interrupted = await redeemRewardCode({ db: {}, classId: "c1", studentId: "stu_s2", codeString: code });
+      expect(interrupted).toEqual({
+        success: false,
+        message: "An error occurred while redeeming the code.",
+        error: "Transient network failure",
+      });
+      expect(fs.batches).toHaveLength(0);
+      expect(fs.getDirectWrites()).toBe(0);
+      expect(fs.getDocData(stuPath).currentPoints).toBe(10);
+      expect(fs.countPrefix(`${stuPath}/achievements/`)).toBe(0);
+      expect(fs.getDocData(stuPath).rewardsHistory).toHaveLength(0);
+
+      // Restore reads and retry same code -> succeeds exactly once
+      fs.clearReadFailure(achPath);
+      const redeemed = await redeemRewardCode({ db: {}, classId: "c1", studentId: "stu_s2", codeString: code });
+      expect(redeemed.success).toBe(true);
+      expect(fs.getDocData(stuPath).currentPoints).toBe(20);
+      expect(fs.countPrefix(`${stuPath}/achievements/`)).toBe(1);
+      expect(fs.getDocData(stuPath).rewardsHistory).toHaveLength(1);
+
+      // Subsequent retry -> rejected as duplicate
+      const secondRetry = await redeemRewardCode({ db: {}, classId: "c1", studentId: "stu_s2", codeString: code });
+      expect(secondRetry).toEqual({
+        success: false,
+        message: "You have already completed this activity and claimed its reward.",
+      });
+      expect(fs.getDocData(stuPath).currentPoints).toBe(20);
+      expect(fs.countPrefix(`${stuPath}/achievements/`)).toBe(1);
+      expect(fs.getDocData(stuPath).rewardsHistory).toHaveLength(1);
+    });
+
+    test("stateful scenario 3: read failure blocks card recovery, then restored read recovers card with 0 base points", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const { baseCard } = makeComboCardFixtures();
+      const code = makeCode("stu_s3", "GEO", "SC3");
+      const decoded = decodeRewardCode(code);
+      const compId = `${decoded.sourceId}_${decoded.activityId}`;
+      const stuPath = "classes/c1/students/stu_s3";
+      const achPath = `${stuPath}/achievements/${compId}`;
+      const fs = createStatefulFirestore({
+        [`classes/c1/activityCatalogue/${compId}`]: {
+          name: "Scenario 3 Card Quiz",
+          rewardType: "both",
+          pointsAwarded: 10,
+          cardId: "card_alpha",
+          isActive: true,
+        },
+        [achPath]: {
+          sourceId: decoded.sourceId,
+          activityId: decoded.activityId,
+          pointsAwarded: 10,
+          effectivePointsAwarded: 10,
+        },
+        [stuPath]: {
+          currentPoints: 20,
+          multiplier: 1,
+          cards: [],
+          rewardsHistory: [
+            {
+              id: "h_prev",
+              sourceId: decoded.sourceId,
+              activityId: decoded.activityId,
+              activityName: "Scenario 3 Card Quiz",
+              pointsAwarded: 10,
+              isCodeRedemption: true,
+            },
+          ],
+        },
+        "classes/c1/cards/card_alpha": baseCard,
+      });
+
+      // Read failure blocks recovery completely
+      fs.failRead(achPath, new Error("Permission denied"));
+      const blocked = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_s3",
+        codeString: code,
+        allCards: [baseCard],
+      });
+      expect(blocked).toEqual({
+        success: false,
+        message: "An error occurred while redeeming the code.",
+        error: "Permission denied",
+      });
+      expect(fs.batches).toHaveLength(0);
+      expect(fs.getDirectWrites()).toBe(0);
+      expect(fs.getDocData(stuPath).cards).toHaveLength(0);
+      expect(fs.getDocData(stuPath).currentPoints).toBe(20);
+
+      // Restore reads -> legitimate recovery delivers card with 0 base points
+      fs.clearReadFailure(achPath);
+      const recovered = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_s3",
+        codeString: code,
+        allCards: [baseCard],
+      });
+      expect(recovered.success).toBe(true);
+      expect(recovered.achievement.cardId).toBe("card_alpha");
+      expect(recovered.achievement.effectivePointsAwarded).toBe(0);
+      expect(fs.getDocData(stuPath).currentPoints).toBe(20);
+      expect(fs.getDocData(stuPath).cards).toHaveLength(1);
+      expect(fs.getDocData(stuPath).cards[0].pointsGranted).toBe(0);
+      expect(fs.getDocData(stuPath).rewardsHistory[0].cardId).toBe("card_alpha");
+    });
+
+    test("R2a compatibility: negative existing balance, multiplier rounding, zero-point, card-only missing points, and invalid points remain accurate", async () => {
+      jest.useFakeTimers().setSystemTime(new Date(FIXED_NOW_ISO));
+      const { baseCard } = makeComboCardFixtures();
+      const batches = createBatchRecorder();
+
+      // Negative existing balance + multiplier rounding (-5 + 7 * 1.35 = 4.45)
+      const negCode = makeCode("stu_neg", "MATH", "NEG1");
+      const negDecoded = decodeRewardCode(negCode);
+      routeDocs({
+        [`classes/c1/activityCatalogue/${negDecoded.sourceId}_${negDecoded.activityId}`]: {
+          name: "Recovery From Negative",
+          rewardType: "points",
+          pointsAwarded: 7,
+          isActive: true,
+        },
+        "classes/c1/students/stu_neg": {
+          currentPoints: -5,
+          multiplier: 1.35,
+          cards: [],
+          rewardsHistory: [],
+        },
+      });
+      const negRes = await redeemRewardCode({ db: {}, classId: "c1", studentId: "stu_neg", codeString: negCode });
+      expect(negRes.success).toBe(true);
+      expect(negRes.achievement.effectivePointsAwarded).toBe(9.45);
+      expect(batches[0].updates[0].data.currentPoints).toBe(4.45);
+
+      // Explicit zero-point reward
+      const zeroCode = makeCode("stu_z", "MATH", "ZER1");
+      const zeroDecoded = decodeRewardCode(zeroCode);
+      routeDocs({
+        [`classes/c1/activityCatalogue/${zeroDecoded.sourceId}_${zeroDecoded.activityId}`]: {
+          name: "Zero Point",
+          rewardType: "points",
+          pointsAwarded: 0,
+          isActive: true,
+        },
+        "classes/c1/students/stu_z": { currentPoints: 10, multiplier: 1.5, cards: [], rewardsHistory: [] },
+      });
+      const zeroRes = await redeemRewardCode({ db: {}, classId: "c1", studentId: "stu_z", codeString: zeroCode });
+      expect(zeroRes.success).toBe(true);
+      expect(batches[1].updates[0].data.currentPoints).toBe(10);
+
+      // Card-only without pointsAwarded
+      const cardCode = makeCode("stu_cf", "GEO", "CF1");
+      const cardDecoded = decodeRewardCode(cardCode);
+      routeDocs({
+        [`classes/c1/activityCatalogue/${cardDecoded.sourceId}_${cardDecoded.activityId}`]: {
+          name: "Card Only No Points",
+          rewardType: "card",
+          cardId: "card_alpha",
+          isActive: true,
+        },
+        "classes/c1/students/stu_cf": { currentPoints: 10, multiplier: 1, cards: [], rewardsHistory: [] },
+        "classes/c1/cards/card_alpha": baseCard,
+      });
+      const cardRes = await redeemRewardCode({
+        db: {},
+        classId: "c1",
+        studentId: "stu_cf",
+        codeString: cardCode,
+        allCards: [baseCard],
+      });
+      expect(cardRes.success).toBe(true);
+      expect(batches[2].updates[0].data.currentPoints).toBe(10);
+      expect(batches[2].updates[0].data.cards[0].cardId).toBe("card_alpha");
+
+      // Invalid points still rejected without creating a batch
+      const badCode = makeCode("stu_bp", "MATH", "BP1");
+      const badDecoded = decodeRewardCode(badCode);
+      routeDocs({
+        [`classes/c1/activityCatalogue/${badDecoded.sourceId}_${badDecoded.activityId}`]: {
+          name: "Bad Points",
+          rewardType: "points",
+          pointsAwarded: "not-a-number",
+          isActive: true,
+        },
+        "classes/c1/students/stu_bp": { currentPoints: 10, multiplier: 1, cards: [], rewardsHistory: [] },
+      });
+      const badRes = await redeemRewardCode({ db: {}, classId: "c1", studentId: "stu_bp", codeString: badCode });
+      expect(badRes.success).toBe(false);
+      expect(batches).toHaveLength(3);
+    });
+  });
+
   describe("getActivityFromCatalogue", () => {
     test("returns null without querying when required parameters are missing", async () => {
       expect(await getActivityFromCatalogue({ db: null, classId: "c1", sourceId: "M", activityId: "A" })).toBeNull();
@@ -1339,17 +1791,18 @@ describe("rewardCodeService", () => {
       ).toBe(false);
     });
 
-    test("logs error and returns false when Firestore read fails", async () => {
+    test("logs error and propagates the original error when Firestore read fails", async () => {
+      const originalError = new Error("Network down");
       routeDocs({
-        "classes/c1/students/s1/achievements/MATH_ERR": new Error("Network down"),
+        "classes/c1/students/s1/achievements/MATH_ERR": originalError,
       });
 
-      expect(
-        await hasStudentRedeemedActivity({ db: {}, classId: "c1", studentId: "s1", sourceId: "MATH", activityId: "ERR" })
-      ).toBe(false);
+      await expect(
+        hasStudentRedeemedActivity({ db: {}, classId: "c1", studentId: "s1", sourceId: "MATH", activityId: "ERR" })
+      ).rejects.toBe(originalError);
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         "hasStudentRedeemedActivity error:",
-        expect.any(Error)
+        originalError
       );
     });
   });
