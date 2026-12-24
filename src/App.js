@@ -199,6 +199,8 @@ export default function App() {
 
   // Profile modal selection (guest + admin)
   const [profileStudentId, setProfileStudentId] = useState(null);
+  // Last profile selected by admin in the active class (mirrors that student's rewards progress until changed or class exited)
+  const [adminLastProfileStudentId, setAdminLastProfileStudentId] = useState(null);
   // Public student history modal selection (no PIN required)
   const [historyStudentId, setHistoryStudentId] = useState(null);
   // Only the last PIN-verified student in THIS browser tab stays unlocked.
@@ -350,6 +352,24 @@ export default function App() {
     }
     return null;
   }, [profileStudentId, selectedStudentId, mode, unlockedProfileIds, unlockedProfileList, students]);
+
+  useEffect(() => {
+    setAdminLastProfileStudentId(null);
+  }, [activeClassId, mode]);
+
+  useEffect(() => {
+    if (mode === "admin" && profileStudentId) {
+      setAdminLastProfileStudentId(profileStudentId);
+    }
+  }, [mode, profileStudentId]);
+
+  const activeStudentForRewards = useMemo(() => {
+    if (mode === "admin") {
+      const targetId = profileStudentId || adminLastProfileStudentId;
+      return targetId ? students.find((s) => s.id === targetId) || null : null;
+    }
+    return activeStudentForLibrary;
+  }, [mode, profileStudentId, adminLastProfileStudentId, students, activeStudentForLibrary]);
 
   const myPendingRequests = useMemo(
     () => pendingRequests.filter((r) => r.studentId === profileStudentId),
@@ -743,6 +763,7 @@ export default function App() {
     combo = null,
     allowRedeemMessage = false,
     redeemMessagePrompt = "",
+    rewardScope = "individual",
   }) {
     if (!ensureClassSelected()) return;
 
@@ -773,6 +794,7 @@ export default function App() {
           combo,
           allowRedeemMessage,
           redeemMessagePrompt,
+          rewardScope,
         });
       },
     });
@@ -1725,6 +1747,8 @@ export default function App() {
               onValidationError={notify}
               cardsById={cardsById}
               activeStudent={activeStudentForLibrary}
+              activeStudentForRewards={activeStudentForRewards}
+              classTotalPoints={classTotalPoints}
               defaultCatalystCardId={activeClass?.defaultCatalystCardId || ""}
               onSetDefaultCatalyst={(cardId) =>
                 setDefaultCatalystForClass(db, activeClassId, cardId, notify)
@@ -2010,6 +2034,7 @@ export default function App() {
           giveableCards={giveableCardsForProfile}
           allCards={cards}
           rewards={unifiedRewards}
+          classTotalPoints={classTotalPoints}
           defaultCatalystCardId={activeClass?.defaultCatalystCardId || ""}
           onEvolve={(evoCard) => handleExecuteEvolution(profileStudent.id, evoCard.id)}
           onRedeemReward={(rewardId) =>

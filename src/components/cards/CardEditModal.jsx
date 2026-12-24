@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { DEFAULT_REWARD_SCOPE, normalizeRewardScope } from "../../utils/rewardScopeUtils";
 
 export default function CardEditModal({
   card,
@@ -56,6 +57,11 @@ export default function CardEditModal({
     (card.category || "points") === "rewards" && card.allowRedeemMessage
       ? card.redeemMessagePrompt || ""
       : ""
+  );
+  const [rewardScope, setRewardScope] = useState(() =>
+    (card.category || "points") === "rewards"
+      ? normalizeRewardScope(card.rewardScope)
+      : DEFAULT_REWARD_SCOPE
   );
 
   const [linkedStreakIds, setLinkedStreakIds] = useState(
@@ -140,6 +146,7 @@ export default function CardEditModal({
                 if (next !== "rewards") {
                   setAllowRedeemMessage(false);
                   setRedeemMessagePrompt("");
+                  setRewardScope(DEFAULT_REWARD_SCOPE);
                 }
               }}
               style={{ width: 220 }}
@@ -165,6 +172,20 @@ export default function CardEditModal({
                     : "Points"
                 }
               />
+            )}
+
+            {category === "rewards" && (
+              <select
+                className="select"
+                aria-label="Reward redemption type"
+                value={rewardScope}
+                onChange={(e) => setRewardScope(normalizeRewardScope(e.target.value))}
+                style={{ width: 220 }}
+              >
+                <option value="individual">Individual only</option>
+                <option value="group">Group only</option>
+                <option value="both">Both (group &amp; individual)</option>
+              </select>
             )}
 
             {category === "experience" && (
@@ -708,6 +729,7 @@ export default function CardEditModal({
                   combo,
                   allowRedeemMessage: isRewards && allowRedeemMessage,
                   redeemMessagePrompt: isRewards && allowRedeemMessage ? redeemMessagePrompt.trim() : "",
+                  ...(isRewards ? { rewardScope: normalizeRewardScope(rewardScope) } : {}),
                 });
               }}
             >

@@ -28,6 +28,7 @@ export default function ProfileModal({
   giveableCards = [],
   allCards = [],
   rewards = [],
+  classTotalPoints = 0,
   defaultCatalystCardId = "",
   onEvolve,
   onRedeemReward,
@@ -355,6 +356,7 @@ export default function ProfileModal({
               allCards={allCards}
               cardsMap={cardsMap}
               currentPoints={currentPoints}
+              classTotalPoints={classTotalPoints}
               displayFlagValue={displayFlagValue}
               onRedeemReward={onRedeemReward}
             />

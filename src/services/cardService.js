@@ -30,6 +30,7 @@ import {
 } from "./streakService";
 import { isCardUnlockedForStudent } from "./cardEvolutionService";
 import { normalizeComboConfig, applyComboCardGrants, isComboEligibleCategory } from "./cardComboService";
+import { normalizeRewardScope } from "../utils/rewardScopeUtils";
 
 export function normalizeRewardMessageConfig({
   category = "points",
@@ -186,6 +187,16 @@ export async function updateCard({
       updatePayload.redeemMessagePrompt = msgCfg.redeemMessagePrompt;
     }
 
+    if (nextCategory === "rewards") {
+      if (updates?.rewardScope !== undefined || prev.rewardScope !== undefined) {
+        updatePayload.rewardScope = normalizeRewardScope(
+          updates?.rewardScope !== undefined ? updates.rewardScope : prev.rewardScope
+        );
+      }
+    } else if (prev.rewardScope !== undefined) {
+      updatePayload.rewardScope = deleteField();
+    }
+
     await updateDoc(cardRef, updatePayload);
   } catch (err) {
     console.error("updateCard error", err);
@@ -215,6 +226,7 @@ export async function createCard({
   multiplierBonus = 0,
   allowRedeemMessage = false,
   redeemMessagePrompt = "",
+  rewardScope = "individual",
   alertFn = typeof window !== "undefined" ? window.alert.bind(window) : null,
 }) {
   if (!classId) return;
@@ -298,6 +310,7 @@ export async function createCard({
         ? {
             allowRedeemMessage: msgCfg.allowRedeemMessage,
             redeemMessagePrompt: msgCfg.redeemMessagePrompt,
+            rewardScope: normalizeRewardScope(rewardScope),
           }
         : {}),
       createdAt: Date.now(),

@@ -25,6 +25,7 @@ describe("buildUnifiedRewards", () => {
       cardId: "c_rew",
       legacyRewardId: null,
       isCardReward: true,
+      rewardScope: "individual",
     });
   });
 
@@ -58,6 +59,7 @@ describe("buildUnifiedRewards", () => {
       cardId: "c_rew1",
       legacyRewardId: "leg_1",
       isCardReward: true,
+      rewardScope: "individual",
     });
   });
 
@@ -111,6 +113,7 @@ describe("buildUnifiedRewards", () => {
       cardId: "c_msg",
       legacyRewardId: null,
       isCardReward: true,
+      rewardScope: "individual",
       allowRedeemMessage: true,
       redeemMessagePrompt: "Which song and artist?",
     });

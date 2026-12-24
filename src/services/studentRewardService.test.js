@@ -12,7 +12,7 @@ jest.mock("firebase/firestore", () => ({
 }));
 
 describe("studentRewardService negative balance support", () => {
-  const rewards = [{ id: "rew_1", title: "Extra Time", cost: 20, cardId: null }];
+  const rewards = [{ id: "rew_1", title: "Extra Time", cost: 20, cardId: null, rewardScope: "both" }];
   const cards = [];
 
   beforeEach(() => {
@@ -277,6 +277,7 @@ describe("studentRewardService negative balance support", () => {
         cardId: null,
         allowRedeemMessage: true,
         redeemMessagePrompt: "Which song should we play?",
+        rewardScope: "group",
       },
     ];
     const students = [
@@ -355,7 +356,7 @@ describe("studentRewardService negative balance support", () => {
     const xpCards = [
       { id: "xp_50", title: "Math apprentice", category: "experience", points: 50 },
     ];
-    const xpRewards = [{ id: "rew_1", title: "Team Reward", cost: 100, cardId: null }];
+    const xpRewards = [{ id: "rew_1", title: "Team Reward", cost: 100, cardId: null, rewardScope: "group" }];
     const students = [
       { id: "stu_1", name: "Ana", currentPoints: 80, xp: 10, cards: [], rewardsHistory: [] },
     ];
@@ -514,7 +515,7 @@ describe("studentRewardService negative balance support", () => {
         requirements: [{ cardId: "card_a", count: 1 }],
       },
     };
-    const comboRewards = [{ id: "rew_combo", title: "Secret Prize", cost: 10, cardId: "rew_combo" }];
+    const comboRewards = [{ id: "rew_combo", title: "Secret Prize", cost: 10, cardId: "rew_combo", rewardScope: "group" }];
     const { getNaturalPeriodKey } = await import("./cardComboService");
     const periodKey = getNaturalPeriodKey("week", new Date());
 

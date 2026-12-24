@@ -19,6 +19,10 @@ import {
   isRewardComboUnlocked,
   getComboPeriodShortLabel,
 } from "./cardComboService";
+import {
+  isIndividualAllowed,
+  isGroupAllowed,
+} from "../utils/rewardScopeUtils";
 
 export const MAX_REDEEM_MESSAGE_LENGTH = 300;
 
@@ -132,6 +136,15 @@ export async function redeemIndividual({
   if (!classId || !studentId || !rewardId) return;
   const r = rewards.find((x) => x.id === rewardId);
   if (!r) return alertFn ? alertFn("Reward not found") : undefined;
+
+  const linkedCardForScope = r.cardId ? cards.find((c) => c.id === r.cardId) : null;
+  const effectiveScope = r.rewardScope ?? linkedCardForScope?.rewardScope;
+  if (!isIndividualAllowed(effectiveScope)) {
+    if (alertFn) {
+      alertFn(`"${r.title}" is a group-only reward and must be redeemed as a group.`);
+    }
+    return false;
+  }
 
   const cost = round2(Number(r.cost || 0));
   const s = students.find((x) => x.id === studentId);
@@ -299,6 +312,15 @@ export async function redeemGroup({
   if (!participants || participants.length === 0) return;
   const r = rewards.find((x) => x.id === rewardId);
   if (!r) return;
+
+  const linkedCardForGroupScope = r.cardId ? cards.find((c) => c.id === r.cardId) : null;
+  const effectiveGroupScope = r.rewardScope ?? linkedCardForGroupScope?.rewardScope;
+  if (!isGroupAllowed(effectiveGroupScope)) {
+    if (alertFn) {
+      alertFn(`"${r.title}" is an individual-only reward and cannot be redeemed as a group.`);
+    }
+    return false;
+  }
 
   if (r.cardId) {
     const linkedCard = cards.find((c) => c.id === r.cardId);

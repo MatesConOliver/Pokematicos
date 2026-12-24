@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { DEFAULT_REWARD_SCOPE, normalizeRewardScope } from "../../utils/rewardScopeUtils";
 
 export default function CardCreateForm({
   cards = [],
@@ -41,6 +42,7 @@ export default function CardCreateForm({
   // Optional redemption message box (rewards only)
   const [allowRedeemMessage, setAllowRedeemMessage] = useState(false);
   const [redeemMessagePrompt, setRedeemMessagePrompt] = useState("");
+  const [rewardScope, setRewardScope] = useState(DEFAULT_REWARD_SCOPE);
 
   useEffect(() => {
     setCategory(defaultCategory);
@@ -70,6 +72,7 @@ export default function CardCreateForm({
     if (defaultCategory !== "rewards") {
       setAllowRedeemMessage(false);
       setRedeemMessagePrompt("");
+      setRewardScope(DEFAULT_REWARD_SCOPE);
     }
   }, [defaultCategory, lockedInputRef, lockedInputBRef]);
 
@@ -131,6 +134,7 @@ export default function CardCreateForm({
       combo,
       allowRedeemMessage: isRewards && allowRedeemMessage,
       redeemMessagePrompt: isRewards && allowRedeemMessage ? redeemMessagePrompt.trim() : "",
+      ...(isRewards ? { rewardScope: normalizeRewardScope(rewardScope) } : {}),
     });
     if (result === false) return;
     setTitle("");
@@ -148,6 +152,7 @@ export default function CardCreateForm({
     setComboRequirements([{ cardId: "", count: 1 }]);
     setAllowRedeemMessage(false);
     setRedeemMessagePrompt("");
+    setRewardScope(DEFAULT_REWARD_SCOPE);
     setLinkedStreakIds([]);
     setStreakPick("");
     setStreakLookup("");
@@ -223,6 +228,7 @@ export default function CardCreateForm({
             if (next !== "rewards") {
               setAllowRedeemMessage(false);
               setRedeemMessagePrompt("");
+              setRewardScope(DEFAULT_REWARD_SCOPE);
             }
           }}
           style={{ padding: 8, borderRadius: 8, border: "1px solid #ddd" }}
@@ -247,6 +253,19 @@ export default function CardCreateForm({
             }
             style={{ width: 90, padding: 8, borderRadius: 8, border: "1px solid #ddd" }}
           />
+        )}
+
+        {category === "rewards" && (
+          <select
+            aria-label="Reward redemption type"
+            value={rewardScope}
+            onChange={(e) => setRewardScope(normalizeRewardScope(e.target.value))}
+            style={{ padding: 8, borderRadius: 8, border: "1px solid #ddd" }}
+          >
+            <option value="individual">Individual only</option>
+            <option value="group">Group only</option>
+            <option value="both">Both (group &amp; individual)</option>
+          </select>
         )}
 
         {category === "experience" && (

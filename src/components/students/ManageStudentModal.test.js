@@ -48,7 +48,7 @@ describe("ManageStudentModal group reward decimal total", () => {
       { id: "stu_2", name: "Luis", currentPoints: 20, xp: 0, cards: [] },
       { id: "stu_3", name: "Mia", currentPoints: 20, xp: 0, cards: [] },
     ];
-    const rewards = [{ id: "rew_1", title: "Group Prize", cost: 25.3 }];
+    const rewards = [{ id: "rew_1", title: "Group Prize", cost: 25.3, rewardScope: "both" }];
 
     await act(async () => {
       root.render(

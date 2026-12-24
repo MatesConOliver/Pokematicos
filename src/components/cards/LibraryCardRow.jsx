@@ -1,11 +1,22 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { getCardDisplayImage } from "../../utils/cardImageUtils";
-import { isEvolutionCard, checkEvolutionEligibility } from "../../services/cardEvolutionService";
+import { formatPoints } from "../../utils/helpers";
+import {
+  isEvolutionCard,
+  checkEvolutionEligibility,
+  isCardUnlockedForStudent,
+} from "../../services/cardEvolutionService";
 import {
   isComboCard,
   evaluateComboProgress,
+  isRewardComboUnlocked,
   getComboPeriodShortLabel,
 } from "../../services/cardComboService";
+import {
+  computeRewardProgress,
+  resolveRewardProgressDisplay,
+} from "../../utils/rewardScopeUtils";
+import RewardProgressBar, { getRewardProgressColor } from "./RewardProgressBar";
 
 export default function LibraryCardRow({
   c,
@@ -13,6 +24,8 @@ export default function LibraryCardRow({
   flagValue = "A",
   cardsById,
   activeStudent,
+  activeStudentForRewards,
+  classTotalPoints = 0,
   defaultCatalystCardId,
   childEvolutions = [],
   onPreview,
@@ -23,9 +36,17 @@ export default function LibraryCardRow({
   onEvolve,
 }) {
   const [isDragOver, setIsDragOver] = useState(false);
+  const [selectedRewardView, setSelectedRewardView] = useState("group");
   const isEvo = isEvolutionCard(c);
   const isCombo = isComboCard(c);
+  const isReward = (c.category || "points") === "rewards";
   const hasChildEvolutions = Array.isArray(childEvolutions) && childEvolutions.length > 0;
+  const rewardStudent =
+    activeStudentForRewards !== undefined ? activeStudentForRewards : activeStudent;
+
+  useEffect(() => {
+    setSelectedRewardView("group");
+  }, [c.id, c.rewardScope]);
 
   const eligibility =
     isEvo && activeStudent
@@ -48,6 +69,36 @@ export default function LibraryCardRow({
 
   const isUnlockedByStudent = Boolean(eligibility?.isAlreadyUnlocked);
   const isComboClaimed = Boolean(activeStudent && comboProgress?.isAlreadyClaimed);
+  const isRewardLocked = Boolean(
+    isReward &&
+      ((isEvo && (!rewardStudent || !isCardUnlockedForStudent(rewardStudent, c))) ||
+        (isCombo &&
+          (!rewardStudent ||
+            !isRewardComboUnlocked(rewardStudent, c, { allCards: allCardsList }))))
+  );
+  const rewardDisplay = isReward
+    ? resolveRewardProgressDisplay({
+        rewardScope: c.rewardScope,
+        mode,
+        activeStudent: rewardStudent,
+        isLocked: isRewardLocked,
+      })
+    : null;
+  const activeRewardView = rewardDisplay?.canToggle
+    ? rewardDisplay.availableViews.includes(selectedRewardView)
+      ? selectedRewardView
+      : rewardDisplay.defaultView
+    : rewardDisplay?.defaultView;
+  const rewardCurrentPoints =
+    activeRewardView === "group"
+      ? Number(classTotalPoints || 0)
+      : Number(rewardStudent?.currentPoints || 0);
+  const rewardProgress = rewardDisplay?.showProgress
+    ? computeRewardProgress({
+        currentPoints: rewardCurrentPoints,
+        cost: c.points || 0,
+      })
+    : null;
   // Extra cards have no locked image. For normal cards, library shows locked preview; for evolution/combo cards, show unlocked once unlocked/claimed.
   const isImgLocked =
     (c.category || "points") === "extra"
@@ -154,6 +205,28 @@ export default function LibraryCardRow({
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <span style={{ fontWeight: 900, fontSize: 15, color: "#0f172a" }}>{c.title}</span>
+          {isReward && (
+            <span style={{ fontWeight: 900, fontSize: 15, color: "#0f172a", whiteSpace: "nowrap" }}>
+              {rewardProgress?.shouldShowBar ? (
+                <>
+                  {formatPoints(rewardProgress.current)} / {formatPoints(rewardProgress.needed)} pts
+                  {rewardProgress.isComplete && (
+                    <span
+                      aria-label="Goal reached"
+                      style={{
+                        marginLeft: 4,
+                        color: getRewardProgressColor(activeRewardView),
+                      }}
+                    >
+                      ✓
+                    </span>
+                  )}
+                </>
+              ) : (
+                `${formatPoints(c.points || 0)} pts`
+              )}
+            </span>
+          )}
           {isEvo && (
             <span
               style={{
@@ -202,6 +275,16 @@ export default function LibraryCardRow({
             </span>
           )}
         </div>
+
+        {isReward && rewardProgress?.shouldShowBar && (
+          <RewardProgressBar
+            viewType={activeRewardView}
+            currentPoints={rewardProgress.current}
+            cost={rewardProgress.needed}
+            canToggle={Boolean(rewardDisplay?.canToggle)}
+            onChangeView={setSelectedRewardView}
+          />
+        )}
 
         {(!isEvo || isUnlockedByStudent || mode === "admin") && (
           <div className="muted" style={{ color: "#64748b", fontSize: 13, marginTop: 2 }}>
@@ -297,12 +380,10 @@ export default function LibraryCardRow({
           );
         })()}
 
-        {(c.category || "points") !== "extra" && (
+        {(c.category || "points") !== "extra" && !isReward && (
           <div style={{ marginTop: 6, fontWeight: 900, color: "#0f172a", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <span>
-              {(c.category || "points") === "rewards"
-                ? `Cost: ${c.points || 0} pts`
-                : `${c.points || 0} ${(c.category || "points") === "experience" ? "XP" : "pts"}`}
+              {`${c.points || 0} ${(c.category || "points") === "experience" ? "XP" : "pts"}`}
             </span>
             {(c.category || "points") === "experience" && Number(c.multiplierBonus || 0) !== 0 && (
               <span

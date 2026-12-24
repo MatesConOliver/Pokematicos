@@ -6,6 +6,105 @@ import StudyPanel from "./StudyPanel";
 import { getCardDisplayImage } from "../../utils/cardImageUtils";
 import { isEvolutionCard, isCardUnlockedForStudent } from "../../services/cardEvolutionService";
 import { isComboCard, evaluateComboProgress } from "../../services/cardComboService";
+import { formatPoints } from "../../utils/helpers";
+import {
+  computeRewardProgress,
+  resolveRewardProgressDisplay,
+} from "../../utils/rewardScopeUtils";
+import RewardProgressBar, { getRewardProgressColor } from "./RewardProgressBar";
+
+function LegacyRewardRow({
+  reward,
+  cardMeta,
+  mode,
+  rewardStudent,
+  classTotalPoints,
+  onDeleteReward,
+}) {
+  const [selectedView, setSelectedView] = useState("group");
+  const display = resolveRewardProgressDisplay({
+    rewardScope: reward.rewardScope,
+    mode,
+    activeStudent: rewardStudent,
+    isLocked: false,
+  });
+  const activeView = display.canToggle
+    ? display.availableViews.includes(selectedView)
+      ? selectedView
+      : display.defaultView
+    : display.defaultView;
+  const currentPts =
+    activeView === "group"
+      ? Number(classTotalPoints || 0)
+      : Number(rewardStudent?.currentPoints || 0);
+  const progress = display.showProgress
+    ? computeRewardProgress({ currentPoints: currentPts, cost: reward.cost || 0 })
+    : null;
+
+  return (
+    <div
+      style={{
+        border: "1px solid #e2e8f0",
+        padding: 12,
+        borderRadius: 14,
+        background: "#ffffff",
+        boxShadow: "0 2px 8px rgba(15, 23, 42, 0.05)",
+        marginBottom: 10,
+        color: "#0f172a",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+        <span style={{ fontWeight: 900, fontSize: 15, color: "#0f172a" }}>{reward.title}</span>
+        <span style={{ fontWeight: 900, fontSize: 15, color: "#0f172a", whiteSpace: "nowrap" }}>
+          {progress?.shouldShowBar ? (
+            <>
+              {formatPoints(progress.current)} / {formatPoints(progress.needed)} pts
+              {progress.isComplete && (
+                <span
+                  aria-label="Goal reached"
+                  style={{ marginLeft: 4, color: getRewardProgressColor(activeView) }}
+                >
+                  ✓
+                </span>
+              )}
+            </>
+          ) : (
+            `${formatPoints(reward.cost || 0)} pts`
+          )}
+        </span>
+      </div>
+      {progress?.shouldShowBar && (
+        <RewardProgressBar
+          viewType={activeView}
+          currentPoints={progress.current}
+          cost={progress.needed}
+          canToggle={display.canToggle}
+          onChangeView={setSelectedView}
+        />
+      )}
+      {cardMeta && (
+        <div className="muted" style={{ color: "#64748b", marginTop: 4 }}>
+          Linked card: <span className="pill">{cardMeta.title}</span>
+        </div>
+      )}
+      {mode === "admin" && (
+        <div style={{ marginTop: 8 }}>
+          <button
+            className="btn"
+            style={{
+              background: "#ffffff",
+              border: "1px solid #fecaca",
+              color: "#dc2626",
+            }}
+            onClick={() => onDeleteReward(reward.id)}
+          >
+            Delete reward
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function buildLibraryCardPreview(card, activeStudent, flagValue = "A") {
   const isEvo = isEvolutionCard(card);
@@ -65,6 +164,8 @@ export default function CardLibrary({
   onValidationError,
   cardsById,
   activeStudent,
+  activeStudentForRewards,
+  classTotalPoints = 0,
   defaultCatalystCardId,
   onSetDefaultCatalyst,
   onDropCatalyst,
@@ -73,6 +174,8 @@ export default function CardLibrary({
   onSaveStudyPosts,
   confirmFn,
 }) {
+  const effectiveRewardStudent =
+    activeStudentForRewards !== undefined ? activeStudentForRewards : activeStudent;
   const [libraryTab, setLibraryTab] = useState(DEFAULT_LIBRARY_TAB);
   const [showCreateCard, setShowCreateCard] = useState(false);
   const effectivePreviewFlag = flagConfig ? viewFlag : "A";
@@ -135,6 +238,8 @@ export default function CardLibrary({
             flagValue={effectivePreviewFlag}
             cardsById={cardsByIdMap}
             activeStudent={activeStudent}
+            activeStudentForRewards={effectiveRewardStudent}
+            classTotalPoints={classTotalPoints}
             defaultCatalystCardId={defaultCatalystCardId}
             childEvolutions={evolutionsByBaseCardId.get(card.id) || []}
             onPreview={() =>
@@ -388,39 +493,15 @@ export default function CardLibrary({
                 {unmatchedLegacyRewards.map((reward) => {
                   const cardMeta = cards.find((card) => card.id === reward.cardId) || null;
                   return (
-                    <div
+                    <LegacyRewardRow
                       key={reward.id}
-                      style={{
-                        border: "1px solid #e2e8f0",
-                        padding: 12,
-                        borderRadius: 14,
-                        background: "#ffffff",
-                        boxShadow: "0 2px 8px rgba(15, 23, 42, 0.05)",
-                        marginBottom: 10,
-                        color: "#0f172a",
-                      }}
-                    >
-                      <div style={{ fontWeight: 900, fontSize: 15, color: "#0f172a" }}>{reward.title}</div>
-                      <div className="muted" style={{ color: "#64748b", marginTop: 4 }}>
-                        Cost: <span className="pill">{reward.cost} pts</span>{" "}
-                        • Linked card: <span className="pill">{cardMeta ? cardMeta.title : "—"}</span>
-                      </div>
-                      {mode === "admin" && (
-                        <div style={{ marginTop: 8 }}>
-                          <button
-                            className="btn"
-                            style={{
-                              background: "#ffffff",
-                              border: "1px solid #fecaca",
-                              color: "#dc2626",
-                            }}
-                            onClick={() => onDeleteReward(reward.id)}
-                          >
-                            Delete reward
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                      reward={reward}
+                      cardMeta={cardMeta}
+                      mode={mode}
+                      rewardStudent={effectiveRewardStudent}
+                      classTotalPoints={classTotalPoints}
+                      onDeleteReward={onDeleteReward}
+                    />
                   );
                 })}
               </div>

@@ -1,6 +1,7 @@
 import { addDoc, collection, deleteDoc, doc } from "firebase/firestore";
 
 import { uid, round2 } from "../utils/helpers";
+import { normalizeRewardScope } from "../utils/rewardScopeUtils";
 
 export async function createReward({
   db,
@@ -172,7 +173,11 @@ export function buildUnifiedRewards(cards = [], legacyRewards = []) {
         legacyByCardId.set(r.cardId, r);
       }
     } else {
-      unmatchedLegacy.push({ ...r, isLegacy: true });
+      unmatchedLegacy.push({
+        ...r,
+        rewardScope: normalizeRewardScope(r.rewardScope),
+        isLegacy: true,
+      });
     }
   }
 
@@ -190,6 +195,7 @@ export function buildUnifiedRewards(cards = [], legacyRewards = []) {
       cardId: c.id,
       legacyRewardId: legacy?.id || null,
       isCardReward: true,
+      rewardScope: normalizeRewardScope(c.rewardScope),
       ...(allowRedeemMessage
         ? {
             allowRedeemMessage: true,

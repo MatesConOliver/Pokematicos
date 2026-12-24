@@ -16,6 +16,12 @@ import {
   getEffectiveStreakEntry,
   getMadridISODate,
 } from "../../utils/streakResetUtils";
+import {
+  getRewardScopeLabel,
+  isGroupAllowed,
+  isIndividualAllowed,
+  normalizeRewardScope,
+} from "../../utils/rewardScopeUtils";
 
 export default function ManageStudentModal({
   student,
@@ -56,6 +62,18 @@ export default function ManageStudentModal({
 
   const reward = rewards.find((r) => r.id === redeemRewardId) || null;
   const requiredCost = round2(Number(reward?.cost || 0));
+  const rewardScope = reward ? normalizeRewardScope(reward.rewardScope) : "individual";
+  const canRedeemIndividual = !reward || isIndividualAllowed(rewardScope);
+  const canRedeemGroup = !reward || isGroupAllowed(rewardScope);
+
+  useEffect(() => {
+    if (!reward) return;
+    if (redeemMode === "individual" && !canRedeemIndividual && canRedeemGroup) {
+      setRedeemMode("group");
+    } else if (redeemMode === "group" && !canRedeemGroup && canRedeemIndividual) {
+      setRedeemMode("individual");
+    }
+  }, [reward, redeemMode, canRedeemIndividual, canRedeemGroup]);
 
   const selectedSharesTotal = useMemo(() => {
     return calculateGroupSharesTotal(shares);
@@ -556,28 +574,58 @@ export default function ManageStudentModal({
                       : linkedCard && isComboCard(linkedCard)
                       ? " · 🔓 Combo unlocked"
                       : "";
+                    const rScope = normalizeRewardScope(r.rewardScope);
+                    const scopeTag = rScope === "individual" ? "" : ` · ${getRewardScopeLabel(rScope)}`;
                     return (
                       <option key={r.id} value={r.id}>
-                        {r.title} (cost {formatPoints(r.cost)}){lockTag}
+                        {r.title} ({formatPoints(r.cost)} pts){scopeTag}{lockTag}
                       </option>
                     );
                   })}
                 </select>
 
-                <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <label
+                  style={{
+                    display: "flex",
+                    gap: 6,
+                    alignItems: "center",
+                    opacity: canRedeemIndividual ? 1 : 0.45,
+                    cursor: canRedeemIndividual ? "pointer" : "not-allowed",
+                  }}
+                  title={
+                    canRedeemIndividual
+                      ? undefined
+                      : "This reward is group-only and cannot be redeemed individually"
+                  }
+                >
                   <input
                     type="radio"
                     name="redeemMode"
                     checked={redeemMode === "individual"}
+                    disabled={!canRedeemIndividual}
                     onChange={() => setRedeemMode("individual")}
                   />
                   Individual
                 </label>
-                <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <label
+                  style={{
+                    display: "flex",
+                    gap: 6,
+                    alignItems: "center",
+                    opacity: canRedeemGroup ? 1 : 0.45,
+                    cursor: canRedeemGroup ? "pointer" : "not-allowed",
+                  }}
+                  title={
+                    canRedeemGroup
+                      ? undefined
+                      : "This reward is individual-only and cannot be redeemed as a group"
+                  }
+                >
                   <input
                     type="radio"
                     name="redeemMode"
                     checked={redeemMode === "group"}
+                    disabled={!canRedeemGroup}
                     onChange={() => setRedeemMode("group")}
                   />
                   Group
@@ -622,6 +670,10 @@ export default function ManageStudentModal({
                     onClick={() => {
                       if (!redeemRewardId) {
                         if (onValidationError) onValidationError("Choose a reward first.");
+                        return;
+                      }
+                      if (!canRedeemIndividual) {
+                        if (onValidationError) onValidationError("This reward is group-only.");
                         return;
                       }
                       onRedeemIndividual(redeemRewardId);
@@ -675,6 +727,10 @@ export default function ManageStudentModal({
                       onClick={() => {
                         if (!redeemRewardId) {
                           if (onValidationError) onValidationError("Choose a reward first.");
+                          return;
+                        }
+                        if (!canRedeemGroup) {
+                          if (onValidationError) onValidationError("This reward is individual-only.");
                           return;
                         }
                         onRedeemGroup(redeemRewardId, shares);
